@@ -1,0 +1,49 @@
+## Interface: 16001
+## Title: BayzUI - Group Finder
+## Title-enUS: BayzUI - Group Finder
+## Title-koKR: BayzUI - Group Finder
+## Title-deDE: BayzUI - Group Finder
+## Title-frFR: BayzUI - Group Finder
+## Title-esES: BayzUI - Group Finder
+## Title-esMX: BayzUI - Group Finder
+## Title-ruRU: BayzUI - Group Finder
+## Title-zhCN: BayzUI - Group Finder
+## Title-zhTW: BayzUI - Group Finder
+## Notes: Collects group posts from chat by dungeon and helps you post your own. (/bzgf)
+## Notes-enUS: Collects group posts from chat by dungeon and helps you post your own. (/bzgf)
+## Notes-koKR: 채팅에 올라온 파티 모집 글을 던전별로 모아 보여 주고, 모집 글을 쉽게 써서 보냅니다. (/bzgf, /파티찾기)
+## Notes-deDE: Sammelt Gruppenbeiträge aus dem Chat nach Dungeon und hilft beim Schreiben eigener Beiträge. (/bzgf)
+## Notes-frFR: Rassemble les annonces de groupe du chat par donjon et aide à rédiger les vôtres. (/bzgf)
+## Notes-esES: Reúne los anuncios de grupo del chat por mazmorra y te ayuda a escribir los tuyos. (/bzgf)
+## Notes-esMX: Reúne los anuncios de grupo del chat por mazmorra y te ayuda a escribir los tuyos. (/bzgf)
+## Notes-ruRU: Собирает объявления о группах из чата по подземельям и помогает написать своё. (/bzgf)
+## Notes-zhCN: 按副本整理聊天中的组队信息，并帮助你轻松发布招募。(/bzgf)
+## Notes-zhTW: 按地城整理聊天中的組隊訊息，並幫助你輕鬆發佈招募。(/bzgf)
+## X-License: GPL-3.0
+## X-Website: https://github.com/BayzUI/BayzUI-GroupFinder
+## Author: BayzUI
+## Version: 1.0.0
+## Category: BayzUI
+## X-Donate: https://buymeacoffee.com/qqhrqqhr2
+## IconTexture: Interface\AddOns\BayzUI-GroupFinder\Media\Icon
+## AddonCompartmentFunc: BayzUI_GroupFinder_OnAddonCompartmentClick
+## X-Curse-Project-ID: 1785723
+## SavedVariables: BayzUI_GroupFinderDB, BayzUI_SharedData, BayzUI_ShareStore_GroupFinder
+
+Libs\BayzUIGamePad\GamePad.lua
+Libs\BayzUISkin\Skin.lua
+Libs\BayzUIShare\Share.lua
+Libs\BayzUISettings\Settings.lua
+Core\Init.lua
+Core\Locales.lua
+Core\UIKit.lua
+Data\Dungeons.lua
+Modules\Collector.lua
+Modules\Channels.lua
+Modules\Composer.lua
+Modules\Greeter.lua
+Modules\LayerAndNotes.lua
+UI\LanguageDropdown.lua
+UI\MainWindow.lua
+UI\Launcher.lua
+UI\OptionsWindow.lua

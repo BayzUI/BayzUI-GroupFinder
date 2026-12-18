@@ -1,0 +1,5 @@
+<Bindings>
+	<Binding name="BAYZUI_GF_REPOST" header="BAYZUIGF" category="ADDONS">
+		if BayzUI_GroupFinderRepost then BayzUI_GroupFinderRepost() end
+	</Binding>
+</Bindings>
