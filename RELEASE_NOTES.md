@@ -1,13 +1,11 @@
-# v1.0.0
+# v1.0.1
 
 ### 한국어
-- **BayzUI - Group Finder** 정식 첫 출시 (WoW Forever 1.60.1 대응).
-- 파티찾기 채팅 모집 글을 던전·레이드별로 자동 분류하고 원클릭 귓속말·모집 글 작성·BayzUI-DungeonGuide 바로가기 연동 지원.
-- 일반 채팅 도배 없이 애드온끼리 조용히 자동 매칭·초대·이동 후 탈퇴하는 100% 무음 위상 이동.
-- 관심·차단 플레이어 메모, 파티 합류 알림 및 이름표 표시.
+- 레이어 탭 전환 시 발생하던 Lua 오류(`setTab`)와 숨겨진 역할 필터가 게시글을 가리던 문제를 수정했습니다.
+- 타인 버프 감사 인사 조건이 반대로 적용되어 내 버프에 감사 표현이 나가던 오류를 수정했습니다.
+- 하단 크기 조절 핸들 여백, 애드온 아이콘 자석 정렬, 공용 디자인·설정을 정비했습니다.
 
 ### English
-- Initial release of **BayzUI - Group Finder** for WoW Forever 1.60.1.
-- Automatically collects and categorizes LFG posts from chat channels by dungeon and raid, with quick whisper, recruitment posting & direct jump from BayzUI-DungeonGuide.
-- 100% silent addon-to-addon Layer Swap (zero public chat spam!) with automatic idle host matching and auto-leave.
-- Watch & Ignore player notes with party join alerts and nameplate tags.
+- Fixed a Lua error when switching to the Layer tab and removed an orphaned role filter that silently hid listings.
+- Fixed an inverted aura ownership check in buff thank-you greetings so strangers are thanked instead of self-buffs.
+- Improved resize grip clearance, magnetic launcher docking, and unified UI/settings styling.
