@@ -281,7 +281,7 @@ local function onPlayerAura(info)
     if type(info) ~= "table" or info.isFullUpdate or type(info.addedAuras) ~= "table" then return end
     if thankBlocked() then return end
     for _, aura in ipairs(info.addedAuras) do
-        if type(aura) == "table" and field(aura, "isHelpful") == true and field(aura, "isFromPlayerOrPlayerPet") == true then
+        if type(aura) == "table" and field(aura, "isHelpful") == true and field(aura, "isFromPlayerOrPlayerPet") ~= true then
             local unit = field(aura, "sourceUnit")
             if type(unit) == "string" and unit ~= "" then
                 local name = strangerName(unit)
@@ -290,9 +290,6 @@ local function onPlayerAura(info)
                     local key = (okGuid and type(guid) == "string" and not isSecret(guid)) and guid or name
                     queueThanks(key, name)
                 end
-            elseif unit == nil then
-
-                queueThanks("?", nil)
             end
         end
     end

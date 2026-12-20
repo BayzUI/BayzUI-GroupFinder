@@ -199,9 +199,43 @@ local AUTO_LEAVE_DELAY = 6
 local visitedLayers = {}
 local peerLayers = {}
 local claimedRequesters = {}
+local lastPongTo = {}
+local PONG_COOLDOWN = 60
+local PONG_JITTER_MIN = 0.2
+local PONG_JITTER_MAX = 1.5
+local PONG_SOFT_PEER_CAP = 8
 local pendingSwap = nil
 local lastPingAt = 0
 local prefixRegistered = false
+
+local function getShare()
+    local s = _G.BayzUI_Share
+    return type(s) == "table" and s or nil
+end
+
+local function isShareBusy()
+    local s = getShare()
+    if s and type(s.ShareBusy) == "function" then
+        local ok, busy = pcall(s.ShareBusy)
+        if ok and not ns.IsSecret(busy) and busy == true then return true end
+    end
+    return false
+end
+
+local function canUseShareChannel()
+    local s = getShare()
+    if not s then return true end
+    if type(s.IsEnabled) == "function" then
+        local ok, enabled = pcall(s.IsEnabled)
+        if ok and not ns.IsSecret(enabled) and enabled == false then return false end
+    end
+    if type(s.UsesChannel) == "function" then
+        local ok, uses = pcall(s.UsesChannel)
+        if ok and not ns.IsSecret(uses) and uses == false then return false end
+    end
+    if isShareBusy() then return false end
+    return true
+end
 
 local function nowSec()
     return (type(GetTime) == "function" and GetTime()) or 0
@@ -233,22 +267,34 @@ local function shareChannelId()
     return nil
 end
 
-local function sendSilent(payload, targetWhisper)
-    if not (C_ChatInfo and type(C_ChatInfo.SendAddonMessage) == "function") then return false end
+local function sendAddon(payload, dist, target)
     ensureAddonPrefix()
+    local s = getShare()
+    if s and type(s.SendAddonThrottled) == "function" then
+        local ok, res = pcall(s.SendAddonThrottled, LAYER_PREFIX, payload, dist, target)
+        if ok then return res ~= false end
+    end
+    if not (C_ChatInfo and type(C_ChatInfo.SendAddonMessage) == "function") then return false end
+    local ok, res = pcall(C_ChatInfo.SendAddonMessage, LAYER_PREFIX, payload, dist, target)
+    return ok and res ~= false
+end
+
+local function sendSilent(payload, targetWhisper)
     if targetWhisper then
-        local ok = pcall(C_ChatInfo.SendAddonMessage, LAYER_PREFIX, payload, "WHISPER", targetWhisper)
-        return ok
+        if isShareBusy() then return false end
+        return sendAddon(payload, "WHISPER", targetWhisper)
     end
     local sentAny = false
-    local chanId = shareChannelId()
-    if chanId then
-        local ok = pcall(C_ChatInfo.SendAddonMessage, LAYER_PREFIX, payload, "CHANNEL", chanId)
-        if ok then sentAny = true end
+    if canUseShareChannel() then
+        local chanId = shareChannelId()
+        if chanId and sendAddon(payload, "CHANNEL", chanId) then
+            sentAny = true
+        end
     end
     if type(IsInGuild) == "function" and IsInGuild() then
-        local ok = pcall(C_ChatInfo.SendAddonMessage, LAYER_PREFIX, payload, "GUILD")
-        if ok then sentAny = true end
+        if sendAddon(payload, "GUILD") then
+            sentAny = true
+        end
     end
     return sentAny
 end
@@ -291,6 +337,10 @@ function LayerAndNotes.ObserveUnit(unit)
     currentLayerID = z
     layerObservedAt = now
     visitedLayers[z] = now
+    local share = getShare()
+    if share and type(share.SetCurrentLayer) == "function" then
+        pcall(share.SetCurrentLayer, z)
+    end
 
     if pendingSwap and pendingSwap.phase == "shifting" and pendingSwap.fromLayer and z ~= pendingSwap.fromLayer then
         local msg = tr(
@@ -328,7 +378,7 @@ end
 
 function ns.GetLayerSwapStatus()
     local other, total = LayerAndNotes.CountOtherLayerPeers()
-    local hasChan = shareChannelId() ~= nil
+    local hasChan = canUseShareChannel() and (shareChannelId() ~= nil) or false
     local inGuild = type(IsInGuild) == "function" and IsInGuild() or false
     return {
         active = pendingSwap ~= nil,
@@ -427,7 +477,7 @@ function ns.RequestLayerSwap()
         fromLayer = currentLayerID,
         startedAt = reqToken,
         phase = "searching",
-        statusText = tr("다른 위상의 BayzUI 사용자를 찾는 중... (채팅 전송 없음)", "Finding an BayzUI user on another layer... (silent)"),
+        statusText = tr("다른 위상의 BayzUI 사용자를 찾는 중... (채팅 전송 없음)", "Finding a BayzUI user on another layer... (silent)"),
     }
     if ns.RefreshMainWindow then pcall(ns.RefreshMainWindow) end
     if C_Timer and type(C_Timer.After) == "function" then
@@ -463,8 +513,30 @@ function LayerAndNotes.OnAddonMessage(prefix, payload, dist, sender)
         if pLayer > 0 then
             peerLayers[senderKey] = { name = sender, layer = pLayer, mapID = pMap, seenAt = now }
         end
-        if canHostLayerSwap() then
-            sendSilent(format("PONG|%d|%d", currentLayerID or 0, currentPlayerMapID()), sender)
+        if canHostLayerSwap() and not isShareBusy() and currentLayerID and currentLayerID > 0 then
+            local lastAt = lastPongTo[senderKey]
+            local layerDiffers = (pLayer == 0) or (pLayer ~= currentLayerID)
+            if layerDiffers and (not lastAt or (now - lastAt) >= PONG_COOLDOWN) then
+                local _, totalPeers = LayerAndNotes.CountOtherLayerPeers()
+                local allowProb = (totalPeers < PONG_SOFT_PEER_CAP)
+                    or (math.random() < (PONG_SOFT_PEER_CAP / totalPeers))
+                if allowProb then
+                    lastPongTo[senderKey] = now
+                    local pongTarget = sender
+                    local function sendPong()
+                        if not canHostLayerSwap() or isShareBusy() or not (currentLayerID and currentLayerID > 0) then
+                            return
+                        end
+                        sendSilent(format("PONG|%d|%d", currentLayerID, currentPlayerMapID()), pongTarget)
+                    end
+                    if C_Timer and type(C_Timer.After) == "function" then
+                        local jitter = PONG_JITTER_MIN + math.random() * (PONG_JITTER_MAX - PONG_JITTER_MIN)
+                        C_Timer.After(jitter, sendPong)
+                    else
+                        sendPong()
+                    end
+                end
+            end
         end
     elseif cmd == "PONG" then
         local pLayer, pMap = tonumber(a) or 0, tonumber(b) or 0
@@ -532,12 +604,20 @@ function LayerAndNotes.OnPartyInvite(inviter)
 
     if pendingSwap.hostKey and pendingSwap.hostKey ~= invKey then return false end
     if not pendingSwap.hostKey then return false end
+    if type(InCombatLockdown) == "function" and InCombatLockdown() then
+        pendingSwap.statusText = tr("전투 중에는 위상 이동 초대를 자동 수락할 수 없습니다.",
+            "Cannot auto-accept swap invite during combat.")
+        if ns.RefreshMainWindow then pcall(ns.RefreshMainWindow) end
+        return false
+    end
     pendingSwap.phase = "shifting"
     pendingSwap.joinedAt = nowSec()
     pendingSwap.statusText = tr("위상 이동 파티 수락됨 · 위상 전환 후 자동 탈퇴합니다...",
         "Swap invite accepted · will auto-leave after layer shift...")
-    if type(AcceptGroup) == "function" then pcall(AcceptGroup) end
-    if type(StaticPopup_Hide) == "function" then pcall(StaticPopup_Hide, "PARTY_INVITE") end
+    if not (type(InCombatLockdown) == "function" and InCombatLockdown()) then
+        if type(AcceptGroup) == "function" then pcall(AcceptGroup) end
+        if type(StaticPopup_Hide) == "function" then pcall(StaticPopup_Hide, "PARTY_INVITE") end
+    end
     if ns.RefreshMainWindow then pcall(ns.RefreshMainWindow) end
     local tok = pendingSwap.token
     if C_Timer and type(C_Timer.After) == "function" then

@@ -11,6 +11,7 @@ local POST_BYTES = 255
 
 local window
 local browse, compose = {}, {}
+local setTab
 
 local COL = { kind = 12, dungeon = 62, roles = 300, members = 392, level = 446 }
 
@@ -56,6 +57,55 @@ local function postTitle(post)
     return table.concat(names, " / ")
 end
 
+local function langShortTag(code)
+    if type(code) ~= "string" then return "" end
+    local low = code:lower()
+    if low == "zhcn" or low == "zhtw" or low == "zh" then return "ZH" end
+    return code:sub(1, 2):upper()
+end
+
+function ns.GetPostTranslation(post)
+    if type(post) ~= "table" then return nil, nil, nil end
+    if ns.db and ns.db.autoTranslate == false then return nil, nil, nil end
+    local api = rawget(_G, "BayzUI_TranslatorAPI")
+    if type(api) ~= "table" or type(api.DetectLanguage) ~= "function" or type(api.TranslateLine) ~= "function" then
+        return nil, nil, nil
+    end
+    local text = ns.SafeString(post.text)
+    if not text or text == "" then return nil, nil, nil end
+    local myLang = (type(ns.PlayerLangCode) == "function" and ns.PlayerLangCode()) or "en"
+    local srcLang = post._detectedLang
+    if srcLang == nil then
+        local okDet, det = pcall(api.DetectLanguage, text)
+        srcLang = (okDet and ns.SafeString(det)) or false
+        post._detectedLang = srcLang
+    end
+    if not srcLang then return nil, nil, myLang end
+    if type(ns.SameLangBase) == "function" and ns.SameLangBase(srcLang, myLang) then
+        return nil, srcLang, myLang
+    end
+    local okTr, translated = pcall(api.TranslateLine, text, srcLang, myLang)
+    if not okTr or not ns.SafeString(translated) or translated == "" then
+        return nil, srcLang, myLang
+    end
+    return translated, srcLang, myLang
+end
+
+local function appendWishlistToTooltip(wish)
+    if type(wish) ~= "table" or #wish == 0 then return end
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddLine(ns:L("bisTooltipTitle"), 1.00, 0.82, 0.25)
+    for _, item in ipairs(wish) do
+        local name = item.name or ""
+        local boss = item.boss or ""
+        if boss ~= "" then
+            GameTooltip:AddDoubleLine("• " .. name, boss, 1.00, 0.90, 0.55, 0.72, 0.78, 0.84)
+        else
+            GameTooltip:AddLine("• " .. name, 1.00, 0.90, 0.55)
+        end
+    end
+end
+
 local function setWatchIcon(texture)
     local atlas = "PetJournal-FavoritesIcon"
     if C_Texture and type(C_Texture.GetAtlasInfo) == "function" and C_Texture.GetAtlasInfo(atlas) then
@@ -95,6 +145,9 @@ local function createCategoryRow(list)
     row.name:SetJustifyH("LEFT")
     row.levels = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     row.levels:SetTextColor(rgba(S().textMuted))
+    row.bis = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    row.bis:SetTextColor(1.00, 0.82, 0.25)
+    row.bis:Hide()
     row.count = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     row.count:SetPoint("RIGHT", -6, 0)
     row.star = row:CreateTexture(nil, "OVERLAY")
@@ -122,6 +175,8 @@ local function createCategoryRow(list)
         if dungeon then
             GameTooltip:AddLine(string.format(ns:L("levelRange"), dungeon.min, dungeon.max), rgba(S().textBody))
             GameTooltip:AddLine(ns.db.watch[self.key] and ns:L("watchOn") or ns:L("watchTip"), rgba(S().textMuted))
+            local wish = ns.GetDungeonWishlist and ns.GetDungeonWishlist(self.key) or nil
+            appendWishlistToTooltip(wish)
         elseif self.key == "mylevel" then
             GameTooltip:AddLine(string.format(ns:L("myLevelTip"), ns.PlayerLevel()), rgba(S().textMuted))
         end
@@ -159,10 +214,25 @@ local function updateCategoryRow(row, item)
 
     local fits = dungeon and ns:DungeonFitsLevel(item.key)
     local levels = dungeon and (dungeon.min .. "-" .. dungeon.max) or ""
-    row.levels:SetText(levels)
-    row.levels:ClearAllPoints()
-    row.levels:SetPoint("RIGHT", row, "RIGHT", -30, 0)
-    if fits then row.levels:SetTextColor(rgba(S().accent)) else row.levels:SetTextColor(rgba(S().textMuted)) end
+    local wish = dungeon and ns.GetDungeonWishlist and ns.GetDungeonWishlist(item.key) or nil
+    local hasBis = (wish and #wish > 0) and true or false
+    row.hasBis = hasBis
+    if hasBis then
+        row.bis:SetText(string.format("|cffffd140★ BiS (%d)|r", #wish))
+        row.bis:ClearAllPoints()
+        row.bis:SetPoint("RIGHT", row, "RIGHT", -26, 0)
+        row.bis:Show()
+        row.levels:SetText("")
+        row.levels:Hide()
+    else
+        row.bis:SetText("")
+        row.bis:Hide()
+        row.levels:SetText(levels)
+        row.levels:ClearAllPoints()
+        row.levels:SetPoint("RIGHT", row, "RIGHT", -30, 0)
+        row.levels:Show()
+        if fits then row.levels:SetTextColor(rgba(S().accent)) else row.levels:SetTextColor(rgba(S().textMuted)) end
+    end
 
     row.name:ClearAllPoints()
     row.name:SetPoint("LEFT", row, "LEFT", indent + (watched and 15 or 0), 0)
@@ -170,8 +240,9 @@ local function updateCategoryRow(row, item)
     row.star:SetPoint("LEFT", row, "LEFT", indent - 2, 0)
     local rowWidth = row:GetWidth() or 0
     if rowWidth < 50 then rowWidth = SIDEBAR_WIDTH - 14 end
-    local nameWidth = rowWidth - indent - (watched and 15 or 0) - 34 - (levels ~= "" and 40 or 0)
-    ns.FitText(row.name, categoryName(item.key), nameWidth, (dungeon and dungeon.parent) and 11 or 12, 8)
+    local rightReserve = hasBis and 60 or (levels ~= "" and 40 or 0)
+    local nameWidth = rowWidth - indent - (watched and 15 or 0) - 34 - rightReserve
+    ns.FitText(row.name, categoryName(item.key), math.max(40, nameWidth), (dungeon and dungeon.parent) and 11 or 12, 8)
     if item.key == "all" or item.key == "mylevel" then
         row.name:SetTextColor(rgba(S().textBody))
     else
@@ -189,6 +260,13 @@ local function showPostTooltip(row)
     local kc, muted = kindColor(post), S().textMuted
     GameTooltip:AddDoubleLine(post.sender, kindLabel(post), r or 1, g or 1, b or 1, kc[1], kc[2], kc[3])
     GameTooltip:AddLine(post.display or post.text, 0.929, 0.957, 0.969, true)
+    local trans, srcLang, dstLang = ns.GetPostTranslation(post)
+    if trans and trans ~= "" then
+        local tag = "[" .. langShortTag(srcLang) .. "→" .. langShortTag(dstLang) .. "] "
+        GameTooltip:AddLine(tag .. trans, 0.56, 0.90, 0.65, true)
+    end
+    local wish = (post.kind == "lfm") and ns.GetPostWishlist and ns.GetPostWishlist(post) or nil
+    appendWishlistToTooltip(wish)
     GameTooltip:AddLine(" ")
     GameTooltip:AddDoubleLine(post.channel or "", ageText(GetTime() - post.time), muted[1], muted[2], muted[3], muted[1], muted[2], muted[3])
     if not post.mine then
@@ -203,6 +281,49 @@ local function actionable(row)
     local post = ns.CurrentBrowsePost(row.post)
     if not post then ns.Print(ns:L("stalePost")) end
     return post
+end
+
+local function getDungeonGuideLauncher(dungeonKey)
+    if not dungeonKey or not (ns.DungeonByKey and ns.DungeonByKey[dungeonKey]) then return nil, nil end
+    local dg = rawget(_G, "BayzUI_DungeonGuide")
+    if type(dg) == "table" then
+        local fn = (type(dg.OpenDungeon) == "function" and dg.OpenDungeon)
+            or (type(dg.ShowMap) == "function" and dg.ShowMap)
+            or (type(dg.ToggleMap) == "function" and dg.ToggleMap)
+        if fn then
+            return "guide", function() pcall(fn, dungeonKey) end
+        end
+    end
+    local slashes = rawget(_G, "SlashCmdList")
+    if type(slashes) == "table" and type(slashes.BAYZUIDUNGEONGUIDE) == "function" then
+        return "guide", function() pcall(slashes.BAYZUIDUNGEONGUIDE, "") end
+    end
+    if type(slashes) == "table" and type(slashes.BAYZUIMAPFINDER) == "function" then
+        local dName = ns:GetDungeonName(dungeonKey)
+        if dName and dName ~= "" then
+            return "map", function() pcall(slashes.BAYZUIMAPFINDER, dName) end
+        end
+    end
+    return nil, nil
+end
+
+local function openPostCopy(post)
+    if not post then return end
+    local body = tostring(post.sender or post.shortName or "") .. " — " .. tostring(post.text or "")
+    local settingsLib = rawget(_G, "BayzUISettings")
+    if type(settingsLib) == "table" and type(settingsLib.OpenCopyPopup) == "function" then
+        settingsLib.OpenCopyPopup({
+            url = body,
+            icon = ns.MEDIA_PATH .. "Icon",
+            accent = S().accent,
+            title = ns:L("copyPostTitle"),
+            prompt = ns:L("copyPostPrompt"),
+        })
+        return
+    end
+    local chatOpen = (ChatFrameUtil and type(ChatFrameUtil.OpenChat) == "function" and ChatFrameUtil.OpenChat)
+        or (type(ChatFrame_OpenChat) == "function" and ChatFrame_OpenChat)
+    if chatOpen then pcall(chatOpen, post.shortName or post.sender or "") end
 end
 
 local function createPostRow(list)
@@ -223,6 +344,9 @@ local function createPostRow(list)
     row.title = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     row.title:SetPoint("LEFT", row, "TOPLEFT", COL.dungeon, -13)
     row.title:SetJustifyH("LEFT")
+    row.bis = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    row.bis:SetTextColor(1.00, 0.82, 0.25)
+    row.bis:Hide()
     row.roles = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     row.roles:SetPoint("LEFT", row, "TOPLEFT", COL.roles, -13)
     row.roles:SetJustifyH("LEFT")
@@ -240,13 +364,39 @@ local function createPostRow(list)
     row.body = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     row.body:SetPoint("BOTTOMLEFT", 12, 8)
     row.body:SetJustifyH("LEFT")
+    row.trans = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    row.trans:SetPoint("BOTTOMLEFT", 12, 7)
+    row.trans:SetJustifyH("LEFT")
+    row.trans:Hide()
 
-    row.invite = UIKit:CreateButton(row, 54, 20, "", false, "GameFontHighlightSmall")
+    row.invite = UIKit:CreateButton(row, 48, 20, "", false, "GameFontHighlightSmall")
     row.invite:SetPoint("BOTTOMRIGHT", -8, 5)
-    row.whisper = UIKit:CreateButton(row, 54, 20, "", true, "GameFontHighlightSmall")
+    row.whisper = UIKit:CreateButton(row, 48, 20, "", true, "GameFontHighlightSmall")
     row.whisper:SetPoint("RIGHT", row.invite, "LEFT", -4, 0)
     row.whisper:SetScript("OnClick", function() local post = actionable(row); if post then ns.WhisperPlayer(post.sender) end end)
     row.invite:SetScript("OnClick", function() local post = actionable(row); if post then ns.InvitePlayer(post.sender) end end)
+
+    row.copyBtn = UIKit:CreateButton(row, 42, 20, "", false, "GameFontHighlightSmall")
+    row.copyBtn:SetScript("OnClick", function()
+        if row.post then openPostCopy(row.post) end
+    end)
+    row.copyBtn.tooltip = function() return ns:L("copyPostPrompt") end
+
+    row.guideBtn = UIKit:CreateButton(row, 42, 20, "", false, "GameFontHighlightSmall")
+    row.guideBtn:SetScript("OnClick", function()
+        if not row.post then return end
+        local _, launcher = getDungeonGuideLauncher(row.post.key)
+        if launcher then launcher() end
+    end)
+    row.guideBtn.tooltip = function()
+        if not row.post then return nil end
+        local mode = getDungeonGuideLauncher(row.post.key)
+        local name = ns:GetDungeonName(row.post.key)
+        if mode == "guide" then return string.format(ns:L("guideTip"), name) end
+        if mode == "map" then return string.format(ns:L("mapTip"), name) end
+        return nil
+    end
+    row.guideBtn:Hide()
 
     row.joinBtns = {}
     for _, role in ipairs({ "tank", "healer", "dps" }) do
@@ -255,15 +405,27 @@ local function createPostRow(list)
         b:SetScript("OnClick", function(self)
             local post = actionable(row)
             if not post then return end
-            if ns.SendJoinWhisper(post, self.role) then
-                ns.Print(string.format(ns:L("joinSent"), row.post.shortName or row.post.sender))
+            local ok, sentMsg, targetLang = ns.SendJoinWhisper(post, self.role)
+            if ok then
+                local who = row.post.shortName or row.post.sender
+                local base = string.format(ns:L("joinSent"), who)
+                if targetLang and sentMsg then
+                    ns.Print(base .. " |cff7ADAD4[" .. langShortTag(targetLang) .. "]|r |cff9CE8B0" .. sentMsg .. "|r")
+                elseif sentMsg then
+                    ns.Print(base .. " |cff9fb0c2" .. sentMsg .. "|r")
+                else
+                    ns.Print(base)
+                end
             end
         end)
         b:HookScript("OnEnter", function(self)
             if not row.post then return end
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
-            GameTooltip:AddLine(ns:L("joinTip"), 1, 1, 1)
-            GameTooltip:AddLine(ns.BuildJoinWhisper(row.post, self.role), rgba(S().textMuted))
+            local preview, targetLang = ns.BuildJoinWhisper(row.post, self.role)
+            local head = ns:L("joinTip")
+            if targetLang then head = head .. " |cff7ADAD4[" .. langShortTag(targetLang) .. "]|r" end
+            GameTooltip:AddLine(head, 1, 1, 1)
+            GameTooltip:AddLine(preview, rgba(targetLang and S().trans or S().textMuted))
             GameTooltip:Show()
         end)
         b:HookScript("OnLeave", function() GameTooltip:Hide() end)
@@ -307,9 +469,13 @@ end
 function browse.paintPost(row)
     local post = row.post
     if ns.Skin then ns.Skin.Row(row, row.hover) end
+    local goldHighlight = row.hasBis and (not ns.db or ns.db.alertWishlist ~= false)
     if row.hover then
         row:SetBackdropColor(rgba(S().bgHover))
-        row:SetBackdropBorderColor(rgba(post and kindColor(post) or S().accent))
+        row:SetBackdropBorderColor(rgba(goldHighlight and S().gold or (post and kindColor(post) or S().accent)))
+    elseif goldHighlight then
+        row:SetBackdropColor(0.145, 0.145, 0.120, 0.96)
+        row:SetBackdropBorderColor(rgba(S().goldBorder))
     else
         row:SetBackdropColor(rgba(S().bgSecondary))
         row:SetBackdropBorderColor(rgba(S().border))
@@ -339,7 +505,10 @@ local function updatePostRow(row, post)
     end
     row.level:SetText(post.level and ("Lv" .. post.level) or "")
 
-    local titleMax = COL.roles - COL.dungeon - 8
+    local wish = (post.kind == "lfm") and ns.GetPostWishlist and ns.GetPostWishlist(post) or nil
+    local hasBis = (wish and #wish > 0) and true or false
+    row.hasBis = hasBis
+    local titleMax = COL.roles - COL.dungeon - 8 - (hasBis and 64 or 0)
     local title = postTitle(post)
     local dungeon = ns.DungeonByKey[post.key]
     if dungeon and #post.keys == 1 then
@@ -347,6 +516,15 @@ local function updatePostRow(row, post)
     end
     ns.FitText(row.title, title, math.max(60, titleMax), 13, 9)
     row.title:SetTextColor(rgba(S().textBody))
+    if hasBis then
+        row.bis:SetText(string.format("|cffffd140★ BiS (%d)|r", #wish))
+        row.bis:ClearAllPoints()
+        row.bis:SetPoint("LEFT", row.title, "RIGHT", 6, 0)
+        row.bis:Show()
+    else
+        row.bis:SetText("")
+        row.bis:Hide()
+    end
 
     local r, g, b = ns.ClassColor(post.class)
     local nameColor = r and { r, g, b } or S().textBody
@@ -354,13 +532,37 @@ local function updatePostRow(row, post)
     local showButtons = not post.mine
     row.whisper:SetShown(showButtons)
     row.invite:SetShown(showButtons and post.kind == "lfg")
-    row.whisper:SetLabel(ns:L("whisper"))
-    row.invite:SetLabel(ns:L("invite"))
-    local buttonsWidth = showButtons and (post.kind == "lfg" and 124 or 66) or 0
+    row.copyBtn:SetShown(true)
+    local guideMode = getDungeonGuideLauncher(post.key)
+    row.guideBtn:SetShown(guideMode ~= nil)
+
+    local anchorBtn = nil
+    local buttonsWidth = 0
+    local function placeActionBtn(btn, labelText, minW)
+        btn:SetWidth(90)
+        btn:SetLabel(labelText)
+        local w = math.max(minW or 40, math.min(68, math.floor((btn.label:GetStringWidth() or 20) + 12)))
+        btn:SetWidth(w)
+        btn:SetLabel(labelText)
+        btn:ClearAllPoints()
+        if not anchorBtn then
+            btn:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -8, 5)
+        else
+            btn:SetPoint("RIGHT", anchorBtn, "LEFT", -4, 0)
+        end
+        anchorBtn = btn
+        buttonsWidth = buttonsWidth + w + 4
+    end
+
+    if showButtons and post.kind == "lfg" then
+        placeActionBtn(row.invite, ns:L("invite"), 44)
+    end
+    if showButtons then
+        placeActionBtn(row.whisper, ns:L("whisper"), 44)
+    end
 
     local myRoles = ns.MyClassRoles()
     local asks = type(post.roles) == "table" and (post.roles.tank or post.roles.healer or post.roles.dps)
-    local anchor = row.whisper
     local roleLabel = { tank = "roleTank", healer = "roleHeal", dps = "roleDps" }
     for _, role in ipairs({ "dps", "healer", "tank" }) do
         local b = row.joinBtns[role]
@@ -368,32 +570,137 @@ local function updatePostRow(row, post)
             and (not asks or post.roles[role]) and true or false
         b:SetShown(show)
         if show then
-            b:SetLabel(ns:L(roleLabel[role]))
-            local w = math.max(34, math.floor((b.label:GetStringWidth() or 20) + 14))
-            b:SetWidth(w)
-            b:ClearAllPoints()
-            b:SetPoint("RIGHT", anchor, "LEFT", -4, 0)
-            anchor = b
-            buttonsWidth = buttonsWidth + w + 4
+            placeActionBtn(b, ns:L(roleLabel[role]), 32)
         end
     end
-    ns.FitText(row.body, name .. colorize(": " .. (post.display or post.text), S().textMuted), width - 24 - buttonsWidth, 11, 11)
+    if guideMode then
+        placeActionBtn(row.guideBtn, ns:L("guideBtn"), 40)
+    end
+    placeActionBtn(row.copyBtn, ns:L("copyBtn"), 40)
+    local trans, srcLang, dstLang = ns.GetPostTranslation(post)
+    if trans and trans ~= "" then
+        row.body:ClearAllPoints()
+        row.body:SetPoint("TOPLEFT", row, "TOPLEFT", 12, -22)
+        ns.FitText(row.body, name .. colorize(": " .. (post.display or post.text), S().textMuted), math.max(120, width - 24), 11, 10)
+        local tag = "[" .. langShortTag(srcLang) .. "→" .. langShortTag(dstLang) .. "] "
+        row.trans:ClearAllPoints()
+        row.trans:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 12, 6)
+        ns.FitText(row.trans, colorize(tag, S().transTag) .. colorize(trans, S().trans), math.max(80, width - 24 - buttonsWidth), 11, 9)
+        row.trans:Show()
+    else
+        row.body:ClearAllPoints()
+        row.body:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 12, 9)
+        ns.FitText(row.body, name .. colorize(": " .. (post.display or post.text), S().textMuted), math.max(80, width - 24 - buttonsWidth), 11, 11)
+        row.trans:SetText("")
+        row.trans:Hide()
+    end
     browse.paintPost(row)
 end
 
-local function buildKeywordInput(panel, left)
-    local labelWidth = 146
-    browse.keywordBox, browse.keywordEdit = UIKit:CreateEditBox(panel, 420, 26, function()
-        return ns:L("keywordPlaceholder")
+function browse.ResetFilters()
+    local db = ns.db
+    db.selected = "all"
+    db.showLFM = true
+    db.showLFG = true
+    db.hideBoost = false
+    db.myLevelOnly = false
+    db.myRoleOnly = false
+    db.filterTank = false
+    db.filterHealer = false
+    db.filterDps = false
+    if browse.search then browse.search:SetText("") end
+    if browse.list then browse.list.offset = 0 end
+    ns.RefreshMainWindow()
+end
+
+local function activeFilterCount()
+    local db = ns.db
+    local n = 0
+    if db.selected and db.selected ~= "all" then n = n + 1 end
+    if not db.showLFM then n = n + 1 end
+    if not db.showLFG then n = n + 1 end
+    if db.hideBoost then n = n + 1 end
+    if db.myLevelOnly then n = n + 1 end
+    if db.filterTank then n = n + 1 end
+    if db.filterHealer then n = n + 1 end
+    if db.filterDps then n = n + 1 end
+    if browse.search and (browse.search:GetText() or "") ~= "" then n = n + 1 end
+    return n
+end
+
+local function itemFloor(item, defaultMin)
+    return math.min(item.minW or defaultMin or 34, 42)
+end
+
+local function measureChipWidths(items, maxTotal, gap, minW)
+    local raw, sum = {}, 0
+    for i, item in ipairs(items) do
+        local btn = item.btn
+        btn:SetWidth(160)
+        btn:SetLabel(item.text)
+        local textW = (btn.label and btn.label:GetStringWidth()) or 24
+        local w = math.max(item.minW or minW or 38, math.min(item.maxW or 120, math.ceil(textW + 16)))
+        raw[i] = w
+        sum = sum + w
+    end
+    local gaps = math.max(0, #items - 1) * gap
+    local budget = maxTotal - gaps
+    if sum > budget and sum > 0 then
+        local ratio = budget / sum
+        local used = 0
+        for i = 1, #items do
+            local w = math.max(itemFloor(items[i], minW), math.floor(raw[i] * ratio))
+            raw[i] = w
+            used = used + w
+        end
+        if used > budget then
+            for i = #items, 1, -1 do
+                local excess = used - budget
+                if excess <= 0 then break end
+                local take = math.min(excess, math.max(0, raw[i] - 28))
+                raw[i] = raw[i] - take
+                used = used - take
+            end
+        end
+    end
+    return raw
+end
+
+local function createKpiPill(parent, width, height, clickable)
+    if clickable then
+        local b = UIKit:CreateButton(parent, width, height, "", false, "GameFontHighlightSmall")
+        return b
+    end
+    local box = CreateFrame("Frame", nil, parent, "BackdropTemplate")
+    box:SetSize(width, height)
+    UIKit:ApplyBackdrop(box)
+    box:SetBackdropColor(S().bgInput[1], S().bgInput[2], S().bgInput[3], 0.85)
+    box:SetBackdropBorderColor(rgba(S().border))
+    box.label = box:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    box.label:SetPoint("CENTER")
+    function box:SetLabel(txt, color)
+        ns.FitText(self.label, txt or "", self:GetWidth() - 8, 11, 8)
+        if color then self.label:SetTextColor(rgba(color)) end
+    end
+    box:EnableMouse(true)
+    box:SetScript("OnEnter", function(self)
+        if self.tooltip then
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:SetText(type(self.tooltip) == "function" and self.tooltip() or self.tooltip, 1, 1, 1, 1, true)
+            GameTooltip:Show()
+        end
+    end)
+    box:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    return box
+end
+
+local function buildKeywordInput(panel, anchorBtn)
+    browse.keywordBox, browse.keywordEdit = UIKit:CreateEditBox(panel, 160, 22, function()
+        return ns:L("optAlertKeywords") .. ": " .. ns:L("keywordPlaceholder")
     end)
     local box, edit = browse.keywordBox, browse.keywordEdit
-    box:SetPoint("TOPLEFT", left + labelWidth + 8, -32)
-    box:SetPoint("TOPRIGHT", -12, -32)
-
-    browse.keywordLabel = UIKit:CreateLabel(panel, "GameFontHighlightSmall",
-        "LEFT", box, "LEFT", -labelWidth - 8, 0, S().textMuted)
-    browse.keywordLabel:SetWidth(labelWidth)
-    browse.keywordLabel:SetJustifyH("LEFT")
+    box:SetPoint("LEFT", anchorBtn, "RIGHT", 6, 0)
+    box:SetPoint("RIGHT", panel, "RIGHT", -12, 0)
 
     edit:SetMaxLetters(255)
     edit:SetText(ns.SafeString(ns.db.alertKeywords) or "")
@@ -403,7 +710,8 @@ local function buildKeywordInput(panel, left)
     end)
     edit:HookScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-        GameTooltip:SetText(ns:L("keywordHint"), 1, 1, 1, 1, true)
+        GameTooltip:SetText(ns:L("optAlertKeywords"), rgba(S().accent))
+        GameTooltip:AddLine(ns:L("keywordHint"), 1, 1, 1, true)
         GameTooltip:Show()
     end)
     edit:HookScript("OnLeave", function(self)
@@ -433,8 +741,40 @@ local function buildBrowse(parent)
     browse.categories:SetPoint("BOTTOMRIGHT", -2, 4)
 
     local left = 12 + SIDEBAR_WIDTH + 10
-    local searchBox, searchEdit = UIKit:CreateEditBox(panel, 150, 26, function() return ns:L("search") end)
-    searchBox:SetPoint("TOPLEFT", left, 0)
+    browse.leftOffset = left
+
+    -- Row 0: Live KPI Status Strip (5 pills summing to 580px)
+    browse.kpiShown = createKpiPill(panel, 96, 22, false)
+    browse.kpiShown:SetPoint("TOPLEFT", left, 0)
+    browse.kpiSplit = createKpiPill(panel, 126, 22, false)
+    browse.kpiSplit:SetPoint("LEFT", browse.kpiShown, "RIGHT", 4, 0)
+    browse.kpiFilter = createKpiPill(panel, 112, 22, true)
+    browse.kpiFilter:SetPoint("LEFT", browse.kpiSplit, "RIGHT", 4, 0)
+    browse.kpiFilter:SetScript("OnClick", function() browse.ResetFilters() end)
+    browse.kpiFilter.tooltip = function()
+        return activeFilterCount() > 0 and ns:L("kpiFilterClearTip") or ns:L("kpiNoFilter")
+    end
+    browse.kpiLayer = createKpiPill(panel, 128, 22, true)
+    browse.kpiLayer:SetPoint("LEFT", browse.kpiFilter, "RIGHT", 4, 0)
+    browse.kpiLayer:SetScript("OnClick", function() setTab("layer") end)
+    browse.kpiLayer.tooltip = function() return ns:L("kpiLayerTip") end
+    browse.kpiChan = createKpiPill(panel, 102, 22, true)
+    browse.kpiChan:SetPoint("LEFT", browse.kpiLayer, "RIGHT", 4, 0)
+    browse.kpiChan:SetScript("OnClick", function()
+        if ns.GetJoinedLFGChannel() then return end
+        ns.JoinLFGChannelNow()
+        for _, wait in ipairs({ 1, 3, 6 }) do
+            C_Timer.After(wait, function() ns.RefreshMainWindow() end)
+        end
+    end)
+    browse.kpiChan.tooltip = function()
+        local lfg = ns.GetJoinedLFGChannel()
+        return lfg and string.format(ns:L("lfgInTip"), lfg.id) or ns:L("lfgJoinTip")
+    end
+
+    -- Row 1: Search + Type & Role filter chips (dynamically laid out inside 580px)
+    local searchBox, searchEdit = UIKit:CreateEditBox(panel, 140, 23, function() return ns:L("search") end)
+    searchBox:SetPoint("TOPLEFT", left, -25)
     searchEdit:SetScript("OnTextChanged", function()
         browse.list.offset = 0
         ns.RefreshMainWindow()
@@ -443,9 +783,8 @@ local function buildBrowse(parent)
     browse.search = searchEdit
     browse.searchBox = searchBox
 
-    local function chip(key, width, anchor, x)
-        local b = UIKit:CreateButton(panel, width, 26, "", false, "GameFontHighlightSmall")
-        b:SetPoint("LEFT", anchor, "RIGHT", x, 0)
+    local function chip(key, width, height)
+        local b = UIKit:CreateButton(panel, width, height or 23, "", false, "GameFontHighlightSmall")
         b:SetScript("OnClick", function()
             ns.db[key] = not ns.db[key]
             browse.list.offset = 0
@@ -453,35 +792,52 @@ local function buildBrowse(parent)
         end)
         return b
     end
-    browse.lfmChip = chip("showLFM", 62, searchBox, 8)
-    browse.lfgChip = chip("showLFG", 62, browse.lfmChip, 4)
-    browse.boostChip = chip("hideBoost", 104, browse.lfgChip, 4)
-    browse.levelChip = chip("myLevelOnly", 104, browse.boostChip, 4)
+    browse.lfmChip = chip("showLFM", 52, 23)
+    browse.lfgChip = chip("showLFG", 52, 23)
+    browse.boostChip = chip("hideBoost", 84, 23)
 
-    browse.roleChip = chip("myRoleOnly", 78, browse.levelChip, 4)
-    browse.roleChip:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-    browse.roleChip:SetScript("OnClick", function(self, button)
-        if button == "RightButton" then
-            local nextRole = { tank = "healer", healer = "dps", dps = "tank" }
-            ns.db.myRole = nextRole[ns.db.myRole or "dps"] or "dps"
-            ns.db.myRoleOnly = true
-        else
-            ns.db.myRoleOnly = not ns.db.myRoleOnly
-        end
-        browse.list.offset = 0
-        ns.RefreshMainWindow()
-        if GameTooltip:IsOwned(self) then
-            self:GetScript("OnEnter")(self)
-        end
-    end)
-    browse.roleChip.tooltip = function() return ns:L("myRoleTip") end
+    local function roleFilterChip(dbKey, roleKey, color)
+        local b = UIKit:CreateButton(panel, 48, 23, "", false, "GameFontHighlightSmall")
+        b.activeColor = color
+        b:SetScript("OnClick", function()
+            ns.db[dbKey] = not ns.db[dbKey]
+            ns.db.myRoleOnly = false
+            browse.list.offset = 0
+            ns.RefreshMainWindow()
+        end)
+        b.tooltip = function() return string.format(ns:L("roleFilterTip"), ns:L(roleKey)) end
+        return b
+    end
+    browse.tankChip = roleFilterChip("filterTank", "roleTank", S().tank)
+    browse.healChip = roleFilterChip("filterHealer", "roleHeal", S().healer)
+    browse.dpsChip = roleFilterChip("filterDps", "roleDps", S().dps)
 
-    buildKeywordInput(panel, left)
+    -- Row 2: 1-Click Quick Filter chips + compact keyword alert box
+    browse.levelChip = chip("myLevelOnly", 74, 22)
+    browse.levelChip:SetPoint("TOPLEFT", left, -51)
+
+    local function catQuickChip(catKey, width)
+        local b = UIKit:CreateButton(panel, width, 22, "", false, "GameFontHighlightSmall")
+        b:SetScript("OnClick", function()
+            ns.db.selected = (ns.db.selected == catKey) and "all" or catKey
+            browse.list.offset = 0
+            ns.RefreshMainWindow()
+        end)
+        return b
+    end
+    browse.raidChip = catQuickChip("raid", 62)
+    browse.customChip = catQuickChip("custom", 78)
+    browse.questChip = catQuickChip("quest", 58)
+    browse.resetChip = UIKit:CreateButton(panel, 58, 22, "", false, "GameFontHighlightSmall")
+    browse.resetChip:SetScript("OnClick", function() browse.ResetFilters() end)
+    browse.resetChip.tooltip = function() return ns:L("kpiFilterClearTip") end
+
+    buildKeywordInput(panel, browse.resetChip)
 
     local header = CreateFrame("Frame", nil, panel)
-    header:SetPoint("TOPLEFT", left, -66)
+    header:SetPoint("TOPLEFT", left, -77)
     header:SetPoint("RIGHT", panel, "RIGHT", -12, 0)
-    header:SetHeight(18)
+    header:SetHeight(16)
     browse.header = {}
     for _, col in ipairs({ { "kind", "colKind" }, { "dungeon", "colDungeon" }, { "roles", "colRoles" },
         { "members", "colMembers" }, { "level", "colLevel" } }) do
@@ -495,8 +851,8 @@ local function buildBrowse(parent)
     ageHead:SetTextColor(rgba(S().textMuted))
     browse.header.colAge = ageHead
 
-    browse.list = UIKit:CreateScrollList(panel, 50, 4, 1, createPostRow, updatePostRow)
-    browse.list:SetPoint("TOPLEFT", left, -86)
+    browse.list = UIKit:CreateScrollList(panel, 58, 4, 1, createPostRow, updatePostRow)
+    browse.list:SetPoint("TOPLEFT", left, -94)
     browse.list:SetPoint("BOTTOMRIGHT", -12, 0)
 
     browse.empty = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
@@ -508,30 +864,107 @@ end
 
 function browse.Refresh()
     local db = ns.db
+    local totalWidth = WIDTH - browse.leftOffset - 12
     browse.counts = ns.CountByCategory()
     browse.categories:SetData(categoryItems(), true)
     for key, fs in pairs(browse.header) do fs:SetText(ns:L(key)) end
 
-    browse.lfmChip:SetLabel(ns:L("kindLFM"))
-    browse.lfmChip:SetActive(db.showLFM)
-    browse.lfgChip:SetLabel(ns:L("kindLFG"))
-    browse.lfgChip.activeColor = S().lfg
-    browse.lfgChip:SetActive(db.showLFG)
-    browse.boostChip:SetLabel(ns:L("hideBoost"))
-    browse.boostChip:SetActive(db.hideBoost)
-    browse.levelChip:SetLabel(ns:L("myLevelChip"))
-    browse.levelChip:SetActive(db.myLevelOnly)
-    local roleKey = ({ tank = "roleTank", healer = "roleHeal", dps = "roleDps" })[db.myRole or "dps"] or "roleDps"
-    browse.roleChip:SetLabel(string.format(ns:L("myRoleChip"), ns:L(roleKey)))
-    browse.roleChip:SetActive(db.myRoleOnly)
+    -- Row 1 dynamic layout so no translation overflows 580px
+    local row1Chips = {
+        { btn = browse.lfmChip, text = ns:L("kindLFM"), minW = 44, maxW = 68, active = db.showLFM },
+        { btn = browse.lfgChip, text = ns:L("kindLFG"), minW = 44, maxW = 68, active = db.showLFG, color = S().lfg },
+        { btn = browse.boostChip, text = ns:L("hideBoost"), minW = 64, maxW = 112, active = db.hideBoost },
+        { btn = browse.tankChip, text = ns:L("roleTank"), minW = 40, maxW = 66, active = db.filterTank, color = S().tank },
+        { btn = browse.healChip, text = ns:L("roleHeal"), minW = 40, maxW = 66, active = db.filterHealer, color = S().healer },
+        { btn = browse.dpsChip, text = ns:L("roleDps"), minW = 38, maxW = 60, active = db.filterDps, color = S().dps },
+    }
+    local row1Widths = measureChipWidths(row1Chips, totalWidth - 116, 4, 38)
+    local chipSum1 = 0
+    for i = 1, #row1Widths do chipSum1 = chipSum1 + row1Widths[i] end
+    local searchW = math.max(108, math.min(200, totalWidth - chipSum1 - (#row1Chips * 4) - 2))
+    browse.searchBox:SetWidth(searchW)
+    browse.searchBox:ClearAllPoints()
+    browse.searchBox:SetPoint("TOPLEFT", browse.panel, "TOPLEFT", browse.leftOffset, -25)
+    local prev = browse.searchBox
+    for i, item in ipairs(row1Chips) do
+        local btn = item.btn
+        btn:SetWidth(row1Widths[i])
+        btn:SetLabel(item.text)
+        if item.color then btn.activeColor = item.color end
+        btn:SetActive(item.active)
+        btn:ClearAllPoints()
+        btn:SetPoint("LEFT", prev, "RIGHT", (i == 1 or i == 4) and 6 or 4, 0)
+        prev = btn
+    end
+
+    -- Row 2 dynamic layout for Quick Filters (leaves >= 150px for keyword alert box)
+    local raidCount = browse.counts.raid or 0
+    local customCount = browse.counts.custom or 0
+    local questCount = browse.counts.quest or 0
+    local row2Chips = {
+        { btn = browse.levelChip, text = ns:L("myLevelChip"), minW = 56, maxW = 92, active = db.myLevelOnly },
+        { btn = browse.raidChip, text = raidCount > 0 and (ns:L("quickRaid") .. " " .. raidCount) or ns:L("quickRaid"), minW = 50, maxW = 86, active = db.selected == "raid" },
+        { btn = browse.customChip, text = customCount > 0 and (ns:L("quickCustom") .. " " .. customCount) or ns:L("quickCustom"), minW = 56, maxW = 102, active = db.selected == "custom" },
+        { btn = browse.questChip, text = questCount > 0 and (ns:L("quickQuest") .. " " .. questCount) or ns:L("quickQuest"), minW = 48, maxW = 84, active = db.selected == "quest" },
+        { btn = browse.resetChip, text = ns:L("quickReset"), minW = 46, maxW = 82, active = false },
+    }
+    local row2Widths = measureChipWidths(row2Chips, totalWidth - 156, 4, 46)
+    local prev2 = nil
+    for i, item in ipairs(row2Chips) do
+        local btn = item.btn
+        btn:SetWidth(row2Widths[i])
+        btn:SetLabel(item.text)
+        btn:SetActive(item.active)
+        btn:ClearAllPoints()
+        if not prev2 then
+            btn:SetPoint("TOPLEFT", browse.panel, "TOPLEFT", browse.leftOffset, -51)
+        else
+            btn:SetPoint("LEFT", prev2, "RIGHT", 4, 0)
+        end
+        prev2 = btn
+    end
+    browse.keywordBox:ClearAllPoints()
+    browse.keywordBox:SetPoint("LEFT", browse.resetChip, "RIGHT", 6, 0)
+    browse.keywordBox:SetPoint("RIGHT", browse.panel, "RIGHT", -12, 0)
+
     browse.searchBox.UpdatePlaceholder()
-    ns.FitText(browse.keywordLabel, ns:L("optAlertKeywords"), 146, 12, 9)
     browse.keywordBox.UpdatePlaceholder()
 
     local posts = ns.GetFilteredPosts(db.selected, browse.search:GetText())
+    local totalAll = #ns.Posts
+    local lfmN, lfgN = 0, 0
+    for i = 1, #posts do
+        if posts[i].kind == "lfg" then lfgN = lfgN + 1 else lfmN = lfmN + 1 end
+    end
+
+    -- KPI Strip values
+    browse.kpiShown:SetLabel(string.format(ns:L("kpiShown"), #posts, totalAll), S().accent)
+    browse.kpiSplit:SetLabel(
+        colorize(ns:L("kindLFM") .. " " .. lfmN, S().accent)
+        .. colorize(" · ", S().textMuted)
+        .. colorize(ns:L("kindLFG") .. " " .. lfgN, S().lfg))
+    local fCount = activeFilterCount()
+    browse.kpiFilter:SetLabel(fCount > 0 and string.format(ns:L("kpiFilterActive"), fCount) or ns:L("kpiNoFilter"))
+    browse.kpiFilter:SetActive(fCount > 0)
+    browse.kpiFilter:SetEnabledState(fCount > 0)
+
+    local lid = ns.CurrentLayerInfo and ns.CurrentLayerInfo() or nil
+    local lst = ns.GetLayerSwapStatus and ns.GetLayerSwapStatus() or {}
+    local peerN = lst.otherPeers or 0
+    browse.kpiLayer:SetLabel(lid
+        and string.format(ns:L("kpiLayer"), lid, peerN)
+        or string.format(ns:L("kpiLayerOff"), peerN))
+    browse.kpiLayer:SetActive(lid ~= nil)
+
+    local lfgChan = ns.GetJoinedLFGChannel()
+    browse.kpiChan:SetLabel(lfgChan and string.format(ns:L("kpiChanIn"), lfgChan.id) or ns:L("kpiChanOut"))
+    browse.kpiChan.activeColor = lfgChan and S().accent or S().warning
+    browse.kpiChan.accent = not lfgChan
+    browse.kpiChan:SetActive(lfgChan ~= nil)
+
     browse.list:SetData(posts, true)
     if #posts == 0 then
-        browse.empty:SetText(#ns.Posts == 0 and ns:L("emptyList") or ns:L("emptyFilter"))
+        browse.empty:SetText(totalAll == 0 and ns:L("emptyList") or ns:L("emptyFilter"))
         browse.empty:Show()
     else
         browse.empty:Hide()
@@ -724,6 +1157,15 @@ local function dungeonMenuItems()
     return items
 end
 
+local reminder, updateReminderPost
+
+local function composeCooldownOnUpdate(self, elapsed)
+    self.tick = (self.tick or 0) + elapsed
+    if self.tick < 0.5 then return end
+    self.tick = 0
+    compose.UpdateSendButton()
+end
+
 local function buildCompose(parent)
     local panel = CreateFrame("Frame", nil, parent)
     panel:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, CONTENT_TOP)
@@ -853,6 +1295,7 @@ local function buildCompose(parent)
     msgEdit:SetScript("OnTextChanged", function(self, userInput)
         if userInput and not self.programmatic then compose.dirty = true end
         compose.UpdateByteCount()
+        if compose.sendBtn then compose.UpdateSendButton() end
     end)
     msgEdit:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
 
@@ -896,6 +1339,9 @@ local function buildCompose(parent)
         if ok then
             compose.status = (tried or 1) > 1 and string.format(ns:L("sentCount"), sent, tried) or ns:L("sentMsg")
             ns.StartRepeat(text, targets, c.mode)
+            if reminder and reminder:IsShown() and updateReminderPost then
+                updateReminderPost(reminder)
+            end
         end
         compose.Refresh()
     end)
@@ -903,10 +1349,7 @@ local function buildCompose(parent)
     compose.statusText:SetPoint("TOP", compose.sendBtn, "BOTTOM", 0, -6)
     compose.statusText:SetTextColor(rgba(S().accent))
 
-    panel:SetScript("OnUpdate", function(self, elapsed)
-        self.tick = (self.tick or 0) + elapsed
-        if self.tick < 0.5 then return end
-        self.tick = 0
+    panel:SetScript("OnShow", function()
         compose.UpdateSendButton()
     end)
 end
@@ -918,15 +1361,41 @@ end
 
 function compose.UpdateSendButton()
     local left = ns.SendCooldownLeft()
+    local label, enabled
     if left > 0 then
-        compose.sendBtn:SetLabel(string.format(ns:L("sendWait"), left))
-        compose.sendBtn:SetEnabledState(false)
+        label = string.format(ns:L("sendWait"), left)
+        enabled = false
     else
-        compose.sendBtn:SetLabel(ns:L("send"))
-        compose.sendBtn:SetEnabledState((compose.messageEdit:GetText() or "") ~= "")
+        label = ns:L("send")
+        enabled = (compose.messageEdit:GetText() or "") ~= ""
         compose.status = nil
     end
-    compose.statusText:SetText(compose.status or "")
+    if compose.lastSendLabel ~= label then
+        compose.lastSendLabel = label
+        compose.sendBtn:SetLabel(label)
+    end
+    if compose.lastSendEnabled ~= enabled then
+        compose.lastSendEnabled = enabled
+        compose.sendBtn:SetEnabledState(enabled)
+    end
+    local status = compose.status or ""
+    if compose.lastStatusText ~= status then
+        compose.lastStatusText = status
+        compose.statusText:SetText(status)
+    end
+    if compose.panel then
+        if left > 0 then
+            if not compose.cooldownTicking then
+                compose.cooldownTicking = true
+                compose.panel.tick = 0
+                compose.panel:SetScript("OnUpdate", composeCooldownOnUpdate)
+            end
+        elseif compose.cooldownTicking then
+            compose.cooldownTicking = false
+            compose.panel.tick = 0
+            compose.panel:SetScript("OnUpdate", nil)
+        end
+    end
 end
 
 function compose.Refresh()
@@ -979,16 +1448,48 @@ function compose.Refresh()
     compose.UpdateSendButton()
 end
 
-local reminder
+local function reminderCooldownOnUpdate(self, elapsed)
+    self.tick = (self.tick or 0) + elapsed
+    if self.tick < 0.5 then return end
+    self.tick = 0
+    updateReminderPost(self)
+end
+
+updateReminderPost = function(self)
+    local left = ns.SendCooldownLeft()
+    local label = left > 0 and string.format(ns:L("sendWait"), left) or ns:L("repostBtn")
+    local enabled = left <= 0
+    if self.lastPostLabel ~= label then
+        self.lastPostLabel = label
+        self.post:SetLabel(label)
+    end
+    if self.lastPostEnabled ~= enabled then
+        self.lastPostEnabled = enabled
+        self.post:SetEnabledState(enabled)
+    end
+    if left > 0 then
+        if not self.cooldownTicking then
+            self.cooldownTicking = true
+            self.tick = 0
+            self:SetScript("OnUpdate", reminderCooldownOnUpdate)
+        end
+    elseif self.cooldownTicking then
+        self.cooldownTicking = false
+        self.tick = 0
+        self:SetScript("OnUpdate", nil)
+    end
+end
 
 local function buildReminder()
     local f = CreateFrame("Frame", "BayzUIGroupFinderRepost", UIParent, "BackdropTemplate")
-    f:SetSize(300, 64)
+    f:SetSize(304, 74)
     f:SetFrameStrata("DIALOG")
+    f:SetClampedToScreen(true)
     UIKit:ApplyBackdrop(f)
     f:SetBackdropColor(rgba(S().bgSecondary))
     f:SetBackdropBorderColor(rgba(S().accent))
     if ns.Skin then ns.Skin.Window(f) end
+    if UISpecialFrames then table.insert(UISpecialFrames, "BayzUIGroupFinderRepost") end
     f:SetMovable(true)
     f:EnableMouse(true)
     f:RegisterForDrag("LeftButton")
@@ -1004,23 +1505,37 @@ local function buildReminder()
     else
         f:SetPoint("TOP", UIParent, "TOP", 0, -160)
     end
-    f.title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    f.title:SetPoint("TOPLEFT", 10, -8)
-    f.title:SetPoint("TOPRIGHT", -10, -8)
+
+    local head = CreateFrame("Frame", nil, f, "BackdropTemplate")
+    head:SetPoint("TOPLEFT", f, "TOPLEFT", 1, -1)
+    head:SetPoint("TOPRIGHT", f, "TOPRIGHT", -1, -1)
+    head:SetHeight(30)
+    head:EnableMouse(false)
+    head:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8" })
+    head:SetBackdropColor(0.114, 0.157, 0.192, 0.96)
+    local accent = head:CreateTexture(nil, "ARTWORK")
+    accent:SetColorTexture(rgba(S().accent))
+    accent:SetPoint("BOTTOMLEFT", head, "BOTTOMLEFT", 0, 0)
+    accent:SetPoint("BOTTOMRIGHT", head, "BOTTOMRIGHT", 0, 0)
+    accent:SetHeight(2)
+    if ns.Skin then ns.Skin.Header(head, accent) end
+
+    f.title = head:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    f.title:SetPoint("LEFT", head, "LEFT", 10, 0)
+    f.title:SetPoint("RIGHT", head, "RIGHT", -10, 0)
     f.title:SetJustifyH("LEFT")
+    f.title:SetTextColor(rgba(S().accent))
     f.post = UIKit:CreateButton(f, 186, 26, "", true, "GameFontHighlightSmall")
-    f.post:SetPoint("BOTTOMLEFT", 10, 8)
+    f.post:SetPoint("BOTTOMLEFT", 10, 9)
     f.post:SetScript("OnClick", function() ns.RepostNow() end)
     f.stop = UIKit:CreateButton(f, 88, 26, "", false, "GameFontHighlightSmall")
-    f.stop:SetPoint("BOTTOMRIGHT", -10, 8)
+    f.stop:SetPoint("BOTTOMRIGHT", -10, 9)
+    if ns.Skin then ns.Skin.Button(f.stop, "red") end
     f.stop:SetScript("OnClick", function() ns.StopRepeat() end)
-    f:SetScript("OnUpdate", function(self, elapsed)
-        self.tick = (self.tick or 0) + elapsed
-        if self.tick < 0.5 then return end
+    f:SetScript("OnHide", function(self)
+        self.cooldownTicking = false
         self.tick = 0
-        local left = ns.SendCooldownLeft()
-        self.post:SetLabel(left > 0 and string.format(ns:L("sendWait"), left) or ns:L("repostBtn"))
-        self.post:SetEnabledState(left <= 0)
+        self:SetScript("OnUpdate", nil)
     end)
     f:Hide()
     return f
@@ -1031,25 +1546,36 @@ function ns.ShowRepostReminder(state)
     reminder = reminder or buildReminder()
     reminder.title:SetText(string.format(ns:L("repostTitle"), state.count, ns.REPEAT_MAX))
     reminder.stop:SetLabel(ns:L("repostStop"))
-    reminder.post:SetLabel(ns:L("repostBtn"))
+    updateReminderPost(reminder)
     reminder:Show()
 end
 
 function ns.HideRepostReminder()
     if reminder then reminder:Hide() end
+    if compose.panel and compose.panel:IsShown() then
+        compose.UpdateSendButton()
+    end
 end
 
 local keywordPopup
 
 local function buildKeywordPopup()
-    local f = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
-    f:SetSize(420, 92)
+    local f = CreateFrame("Frame", "BayzUIGroupFinderKeywordPopup", UIParent, "BackdropTemplate")
+    f:SetSize(420, 96)
     f:SetPoint("TOP", UIParent, "TOP", 0, -56)
     f:SetFrameStrata("FULLSCREEN_DIALOG")
     f:SetClampedToScreen(true)
     f:EnableMouse(false)
     UIKit:ApplySurface(f, S().bgSecondary, S().accent)
     if ns.Skin then ns.Skin.Window(f) end
+    if UISpecialFrames then table.insert(UISpecialFrames, "BayzUIGroupFinderKeywordPopup") end
+
+    local accentTop = f:CreateTexture(nil, "ARTWORK")
+    accentTop:SetColorTexture(rgba(S().accent))
+    accentTop:SetPoint("TOPLEFT", f, "TOPLEFT", 1, -1)
+    accentTop:SetPoint("TOPRIGHT", f, "TOPRIGHT", -1, -1)
+    accentTop:SetHeight(2)
+    f.accentTop = accentTop
 
     f.title = UIKit:CreateLabel(f, "GameFontNormal", "TOPLEFT", f, "TOPLEFT", 14, -12, S().accent)
     f.title:SetWidth(356)
@@ -1092,7 +1618,7 @@ local function savePosition(frame)
     ns.db.frames.main = { point, relPoint, math.floor((x or 0) + 0.5), math.floor((y or 0) + 0.5) }
 end
 
-local function setTab(tab)
+setTab = function(tab)
     ns.db.tab = tab
     UIKit.HideMenu()
     ns.RefreshMainWindow()
@@ -1165,12 +1691,6 @@ local function buildWindow()
     lp:Hide()
     window.layerPanel = lp
 
-    local function isKo()
-        local lang = (type(ns.GetActiveLang) == "function" and ns:GetActiveLang())
-            or (type(GetLocale) == "function" and GetLocale()) or "enUS"
-        return lang == "koKR"
-    end
-
     local layerBox = CreateFrame("Frame", nil, lp, "BackdropTemplate")
     layerBox:SetPoint("TOPLEFT", 0, 0)
     layerBox:SetPoint("TOPRIGHT", 0, 0)
@@ -1178,14 +1698,6 @@ local function buildWindow()
     UIKit:ApplyBackdrop(layerBox, 1, 1)
     layerBox:SetBackdropColor(rgba(S().bgSecondary))
     layerBox:SetBackdropBorderColor(rgba(S().border))
-
-    lp.layerInfo = layerBox:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    lp.layerInfo:SetPoint("TOPLEFT", 12, -10)
-    lp.layerInfo:SetTextColor(rgba(S().accent))
-
-    lp.layerHint = layerBox:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    lp.layerHint:SetPoint("TOPLEFT", 12, -32)
-    lp.layerHint:SetTextColor(rgba(S().textMuted))
 
     lp.swapBtn = UIKit:CreateButton(layerBox, 186, 26, "", true, "GameFontHighlightSmall")
     lp.swapBtn:SetPoint("TOPRIGHT", -10, -10)
@@ -1198,6 +1710,22 @@ local function buildWindow()
         ns.RefreshMainWindow()
     end)
 
+    lp.layerInfo = layerBox:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    lp.layerInfo:SetPoint("TOPLEFT", 12, -11)
+    lp.layerInfo:SetPoint("RIGHT", lp.swapBtn, "LEFT", -12, 0)
+    lp.layerInfo:SetJustifyH("LEFT")
+    lp.layerInfo:SetWordWrap(false)
+    lp.layerInfo:SetTextColor(rgba(S().accent))
+
+    lp.layerHint = layerBox:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    lp.layerHint:SetPoint("TOPLEFT", 12, -33)
+    lp.layerHint:SetPoint("RIGHT", lp.autoInvBtn, "LEFT", -12, 0)
+    lp.layerHint:SetPoint("BOTTOM", layerBox, "BOTTOM", 0, 8)
+    lp.layerHint:SetJustifyH("LEFT")
+    lp.layerHint:SetJustifyV("TOP")
+    lp.layerHint:SetWordWrap(true)
+    lp.layerHint:SetTextColor(rgba(S().textMuted))
+
     local noteBox = CreateFrame("Frame", nil, lp, "BackdropTemplate")
     noteBox:SetPoint("TOPLEFT", layerBox, "BOTTOMLEFT", 0, -8)
     noteBox:SetPoint("BOTTOMRIGHT", 0, 0)
@@ -1209,144 +1737,138 @@ local function buildWindow()
     lp.noteTitle:SetPoint("TOPLEFT", 12, -10)
     lp.noteTitle:SetTextColor(rgba(S().accent))
 
-    local nameEdit = CreateFrame("EditBox", nil, noteBox, "InputBoxTemplate")
-    nameEdit:SetSize(150, 22)
-    nameEdit:SetPoint("TOPLEFT", 16, -34)
-    nameEdit:SetAutoFocus(false)
-    nameEdit.placeholder = nameEdit:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    nameEdit.placeholder:SetPoint("LEFT", 6, 0)
-    nameEdit.placeholder:SetTextColor(rgba(S().textMuted))
-    nameEdit:SetScript("OnTextChanged", function(self)
-        self.placeholder:SetShown((self:GetText() or "") == "")
-    end)
-    lp.nameEdit = nameEdit
+    lp.noteSub = noteBox:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    lp.noteSub:SetPoint("TOPRIGHT", -12, -12)
+    lp.noteSub:SetJustifyH("RIGHT")
+    lp.noteSub:SetTextColor(rgba(S().textMuted))
 
-    local reasonEdit = CreateFrame("EditBox", nil, noteBox, "InputBoxTemplate")
-    reasonEdit:SetSize(220, 22)
-    reasonEdit:SetPoint("LEFT", nameEdit, "RIGHT", 10, 0)
-    reasonEdit:SetAutoFocus(false)
-    reasonEdit.placeholder = reasonEdit:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    reasonEdit.placeholder:SetPoint("LEFT", 6, 0)
-    reasonEdit.placeholder:SetTextColor(rgba(S().textMuted))
-    reasonEdit:SetScript("OnTextChanged", function(self)
-        self.placeholder:SetShown((self:GetText() or "") == "")
+    local nameBox, nameEdit = UIKit:CreateEditBox(noteBox, 156, 24, function()
+        return ns:L("noteNamePlaceholder")
     end)
-    lp.reasonEdit = reasonEdit
+    nameBox:SetPoint("TOPLEFT", 10, -34)
+    lp.nameBox, lp.nameEdit = nameBox, nameEdit
 
-    local addWatch = UIKit:CreateButton(noteBox, 78, 22, "", false, "GameFontHighlightSmall")
-    addWatch:SetPoint("LEFT", reasonEdit, "RIGHT", 8, 0)
-    addWatch:SetScript("OnClick", function()
-        local n = nameEdit:GetText() or ""
-        if n ~= "" and ns.SetPlayerNote then
-            ns.SetPlayerNote(n, "watch", nil, reasonEdit:GetText() or "", n)
-            nameEdit:SetText(""); reasonEdit:SetText("")
-            ns.RefreshMainWindow()
-        end
+    local reasonBox, reasonEdit = UIKit:CreateEditBox(noteBox, 260, 24, function()
+        return ns:L("noteReasonPlaceholder")
     end)
-    lp.addWatch = addWatch
+    reasonBox:SetPoint("LEFT", nameBox, "RIGHT", 6, 0)
+    lp.reasonBox, lp.reasonEdit = reasonBox, reasonEdit
 
-    local addIgnore = UIKit:CreateButton(noteBox, 78, 22, "", false, "GameFontHighlightSmall")
-    addIgnore:SetPoint("LEFT", addWatch, "RIGHT", 4, 0)
-    addIgnore:SetScript("OnClick", function()
-        local n = nameEdit:GetText() or ""
-        if n ~= "" and ns.SetPlayerNote then
-            ns.SetPlayerNote(n, "ignore", nil, reasonEdit:GetText() or "", n)
-            nameEdit:SetText(""); reasonEdit:SetText("")
-            ns.RefreshMainWindow()
-        end
+    local function submitNote(kind)
+        local n = (nameEdit:GetText() or ""):gsub("^%s+", ""):gsub("%s+$", "")
+        if n == "" or not ns.SetPlayerNote then return end
+        local r = (reasonEdit:GetText() or ""):gsub("^%s+", ""):gsub("%s+$", "")
+        ns.SetPlayerNote(n, kind, nil, r, n)
+        nameEdit:SetText("")
+        reasonEdit:SetText("")
+        nameBox.UpdatePlaceholder()
+        reasonBox.UpdatePlaceholder()
+        nameEdit:ClearFocus()
+        reasonEdit:ClearFocus()
+        if lp.noteList then lp.noteList.offset = 0 end
+        ns.RefreshMainWindow()
+    end
+
+    nameEdit:SetScript("OnEnterPressed", function()
+        reasonEdit:SetFocus()
     end)
+    reasonEdit:SetScript("OnEnterPressed", function()
+        submitNote(IsShiftKeyDown() and "ignore" or "watch")
+    end)
+
+    local addIgnore = UIKit:CreateButton(noteBox, 88, 24, "", false, "GameFontHighlightSmall")
+    addIgnore:SetPoint("TOPRIGHT", -10, -34)
+    if ns.Skin then ns.Skin.Button(addIgnore, "red") end
+    addIgnore:SetScript("OnClick", function() submitNote("ignore") end)
     lp.addIgnore = addIgnore
 
-    local NOTE_ROWS = 9
-    lp.noteRows = {}
-    for i = 1, NOTE_ROWS do
-        local row = CreateFrame("Frame", nil, noteBox)
-        row:SetPoint("TOPLEFT", 10, -64 - (i - 1) * 26)
-        row:SetPoint("TOPRIGHT", -10, -64 - (i - 1) * 26)
-        row:SetHeight(24)
-        local bg = row:CreateTexture(nil, "BACKGROUND")
-        bg:SetAllPoints()
-        bg:SetColorTexture(0.06, 0.09, 0.13, i % 2 == 0 and 0.65 or 0.35)
-        row.text = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        row.text:SetPoint("LEFT", 6, 0)
-        row.text:SetPoint("RIGHT", -64, 0)
-        row.text:SetJustifyH("LEFT")
+    local addWatch = UIKit:CreateButton(noteBox, 88, 24, "", false, "GameFontHighlightSmall")
+    addWatch:SetPoint("RIGHT", addIgnore, "LEFT", -4, 0)
+    addWatch:SetScript("OnClick", function() submitNote("watch") end)
+    lp.addWatch = addWatch
+
+    reasonBox:SetPoint("RIGHT", addWatch, "LEFT", -6, 0)
+
+    local function createNoteRow(list)
+        local row = CreateFrame("Frame", nil, list)
+        row.bg = row:CreateTexture(nil, "BACKGROUND")
+        row.bg:SetAllPoints()
         row.del = UIKit:CreateButton(row, 54, 20, "", false, "GameFontHighlightSmall")
         row.del:SetPoint("RIGHT", -4, 0)
+        if ns.Skin then ns.Skin.Button(row.del, "red") end
         row.del:SetScript("OnClick", function(self)
             if self._key and ns.RemovePlayerNote then
                 ns.RemovePlayerNote(self._key)
                 ns.RefreshMainWindow()
             end
         end)
-        row:Hide()
-        lp.noteRows[i] = row
+        row.text = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        row.text:SetPoint("LEFT", 8, 0)
+        row.text:SetPoint("RIGHT", row.del, "LEFT", -8, 0)
+        row.text:SetJustifyH("LEFT")
+        return row
     end
 
+    local function updateNoteRow(row, rec, idx)
+        row.bg:SetColorTexture(0.06, 0.09, 0.13, idx % 2 == 0 and 0.65 or 0.35)
+        local tag = rec.kind == "ignore"
+            and ("|cffff5555" .. ns:L("noteTagIgnore") .. "|r ")
+            or ("|cffffc244" .. ns:L("noteTagWatch") .. "|r ")
+        local labelTxt = tag .. (rec.name or "?") .. (rec.reason and rec.reason ~= "" and ("  |cff9fb0c2— " .. rec.reason .. "|r") or "")
+        local rowW = (row:GetWidth() or 700) - 74
+        ns.FitText(row.text, labelTxt, math.max(120, rowW), 11, 9)
+        row.del._key = rec.key
+        row.del:SetLabel(ns:L("noteDelete"))
+    end
+
+    lp.noteList = UIKit:CreateScrollList(noteBox, 26, 2, 2, createNoteRow, updateNoteRow)
+    lp.noteList:SetPoint("TOPLEFT", 10, -66)
+    lp.noteList:SetPoint("BOTTOMRIGHT", -10, 8)
+
+    lp.noteEmpty = noteBox:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    lp.noteEmpty:SetPoint("CENTER", lp.noteList, "CENTER", 0, 0)
+    lp.noteEmpty:SetTextColor(rgba(S().textMuted))
+
     lp.Refresh = function()
-        local ko = isKo()
         if ns.PingLayerPeers then ns.PingLayerPeers(false) end
         local lid, cd
         if ns.CurrentLayerInfo then lid, cd = ns.CurrentLayerInfo() end
         cd = cd or 0
         local st = ns.GetLayerSwapStatus and ns.GetLayerSwapStatus() or {}
-        local peerSuffix = ko
-            and (" · 다른 위상 대기 사용자: " .. tostring(st.otherPeers or 0) .. "명")
-            or (" · Other-layer peers: " .. tostring(st.otherPeers or 0))
-        lp.layerInfo:SetText((lid
-            and (ko and ("현재 위상 ID: #" .. tostring(lid)) or ("Current Layer ID: #" .. tostring(lid)))
-            or (ko and "현재 위상: 미감지 (NPC 대상/마우스오버 시 자동 감지)" or "Current Layer: Unknown (target/hover any NPC)"))
-            .. peerSuffix)
+        local peerSuffix = string.format(ns:L("layerPeerSuffix"), st.otherPeers or 0)
+        local infoStr = (lid and string.format(ns:L("layerInfoId"), tostring(lid)) or ns:L("layerInfoUnknown")) .. peerSuffix
+        lp.layerInfo:SetText(infoStr)
         if st.active and st.statusText then
             lp.layerHint:SetText(st.statusText)
         elseif cd > 0 then
-            lp.layerHint:SetText(ko and string.format("최근 위상 변경 쿨다운 예상: 약 %d초 남음 · 채팅 없이 BayzUI 사용자 간 자동 매칭", cd)
-                or string.format("Estimated swap cooldown: ~%ds left · Silent peer-to-peer swap", cd))
+            lp.layerHint:SetText(string.format(ns:L("layerHintCooldown"), cd))
         elseif not st.connected then
-            lp.layerHint:SetText(ko and "공유 채널(bayzdata26) 또는 길드 연결 시 채팅 없이 BayzUI 사용자끼리 자동 매칭됩니다."
-                or "Join bayzdata26 (/bzshare) or a guild for silent peer-to-peer layer swapping.")
+            lp.layerHint:SetText(ns:L("layerHintNoChan"))
         else
-            lp.layerHint:SetText(ko and "채팅 없이 다른 위상의 BayzUI 사용자와 자동 초대·이동 후 파티를 자동 탈퇴합니다."
-                or "Silently matches with an BayzUI user on another layer, swaps, and auto-leaves (no chat).")
+            lp.layerHint:SetText(ns:L("layerHintReady"))
         end
-        lp.swapBtn:SetLabel(st.active
-            and (ko and "위상 매칭 취소" or "Cancel Swap")
-            or (ko and "자동 위상 이동" or "Auto Layer Swap"))
+        lp.swapBtn:SetLabel(st.active and ns:L("layerSwapCancel") or ns:L("layerSwapAuto"))
         local hostOn = (ns.db.layerAutoHost ~= false)
-        lp.autoInvBtn:SetLabel(ko and ("자동 위상 도우미: " .. (hostOn and "켜짐" or "꺼짐"))
-            or ("Auto Layer Host: " .. (hostOn and "ON" or "OFF")))
+        lp.autoInvBtn:SetLabel(string.format(ns:L("layerAutoHost"), ns:L(hostOn and "stateOn" or "stateOff")))
         lp.autoInvBtn:SetActive(hostOn)
-        lp.noteTitle:SetText(ko and "주의 · 차단 플레이어 메모 (파티 합류 시 즉시 경고 · 이름표 표시)"
-            or "Watch & Ignore Player Notes (Party join alert & nameplate mark)")
-        lp.nameEdit.placeholder:SetText(ko and "캐릭터 이름" or "Player name")
-        lp.nameEdit.placeholder:SetShown((lp.nameEdit:GetText() or "") == "")
-        lp.reasonEdit.placeholder:SetText(ko and "사유 / 메모 (선택)" or "Reason / note (optional)")
-        lp.reasonEdit.placeholder:SetShown((lp.reasonEdit:GetText() or "") == "")
-        lp.addWatch:SetLabel(ko and "주의 추가" or "+ Watch")
-        lp.addIgnore:SetLabel(ko and "차단 추가" or "+ Ignore")
+
         local list = ns.ListPlayerNotes and ns.ListPlayerNotes("") or {}
-        for i = 1, NOTE_ROWS do
-            local row = lp.noteRows[i]
-            local rec = list[i]
-            if rec then
-                local tag = rec.kind == "ignore"
-                    and (ko and "|cffff5555[차단]|r " or "|cffff5555[Ignore]|r ")
-                    or (ko and "|cffffc244[주의]|r " or "|cffffc244[Watch]|r ")
-                row.text:SetText(tag .. (rec.name or "?") .. (rec.reason ~= "" and ("  |cff9fb0c2— " .. rec.reason .. "|r") or ""))
-                row.del._key = rec.key
-                row.del:SetLabel(ko and "삭제" or "Del")
-                row:Show()
-            else
-                row:Hide()
-            end
-        end
+        lp.noteTitle:SetText(string.format(ns:L("noteTitle"), #list))
+        lp.noteSub:SetText(ns:L("noteTitleTip"))
+        lp.nameBox.UpdatePlaceholder()
+        lp.reasonBox.UpdatePlaceholder()
+        lp.addWatch:SetLabel(ns:L("noteAddWatch"))
+        lp.addIgnore:SetLabel(ns:L("noteAddIgnore"))
+        lp.noteList:SetData(list, true)
+        lp.noteEmpty:SetText(ns:L("noteEmpty"))
+        lp.noteEmpty:SetShown(#list == 0)
     end
 
     window.footer = window:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     window.footer:SetPoint("BOTTOMLEFT", 16, 12)
     window.footer:SetTextColor(rgba(S().textMuted))
     window.clearBtn = UIKit:CreateButton(window, 110, 22, "", false, "GameFontHighlightSmall")
-    window.clearBtn:SetPoint("BOTTOMRIGHT", -12, 7)
+    window.clearBtn:SetPoint("BOTTOMRIGHT", -20, 7)
     window.clearBtn:SetScript("OnClick", function()
         if ns.IsBrowsePaused() then ns.ToggleBrowsePause() end
         ns.ClearPosts()
@@ -1370,12 +1892,12 @@ local function buildWindow()
         if ns.RefreshLauncher then ns.RefreshLauncher() end
     end)
 
-    window.ticker = 0
-    window:SetScript("OnUpdate", function(self, elapsed)
+    browse.panel.ticker = 0
+    browse.panel:SetScript("OnUpdate", function(self, elapsed)
         self.ticker = self.ticker + elapsed
         if self.ticker >= 20 then
             self.ticker = 0
-            if ns.db.tab ~= "compose" then browse.list:Refresh() end
+            browse.list:Refresh()
         end
     end)
 
@@ -1398,10 +1920,7 @@ function ns.RefreshMainWindow()
     window.composeTab:SetLabel(ns:L("tabCompose"))
     window.composeTab:SetActive(isCompose)
     if window.layerTab then
-        local lang = (type(ns.GetActiveLang) == "function" and ns:GetActiveLang())
-            or (type(GetLocale) == "function" and GetLocale()) or "enUS"
-        local ko = lang == "koKR"
-        window.layerTab:SetLabel(ko and "위상 · 메모" or "Layer & Notes")
+        window.layerTab:SetLabel(ns:L("tabLayer"))
         window.layerTab:SetActive(isLayer)
     end
     local lfg = ns.GetJoinedLFGChannel()
@@ -1513,6 +2032,76 @@ function ns.OpenForDungeon(dungeonKey, dungeonName)
     return true
 end
 
+function ns.OpenForQuest(questID, questTitle, questLink)
+    if not ns.db then return false end
+    if not window then buildWindow() end
+    local qid = (not ns.IsSecret(questID)) and tonumber(questID) or nil
+    local title = ns.SafeString(questTitle)
+    local link = ns.SafeString(questLink)
+
+    local linkText
+    if link and link ~= "" then
+        linkText = link
+    elseif qid and qid > 0 then
+        linkText = ns.QuestLink(qid, title)
+    elseif title and title ~= "" then
+        linkText = "[" .. title .. "]"
+    else
+        linkText = ""
+    end
+
+    local matchedDungeon
+    if title and title ~= "" then
+        local lowerTitle = ns.LowerText(title)
+        for _, dungeon in ipairs(ns.Dungeons or {}) do
+            if type(dungeon.name) == "table" then
+                for _, locName in pairs(dungeon.name) do
+                    if type(locName) == "string" and locName ~= "" and lowerTitle:find(ns.LowerText(locName), 1, true) then
+                        matchedDungeon = dungeon.key
+                        break
+                    end
+                end
+            end
+            if matchedDungeon then break end
+        end
+    end
+
+    local c = composeState()
+    c.mode = "lfg"
+    c.dungeon = matchedDungeon or "quest"
+    local role = ns.db.myRole
+    if role ~= "tank" and role ~= "healer" and role ~= "dps" then
+        local myRoles = ns.MyClassRoles and ns.MyClassRoles() or { dps = true }
+        if myRoles.tank then role = "tank"
+        elseif myRoles.healer then role = "healer"
+        else role = "dps" end
+    end
+    c.roles = { [role] = true }
+    c.note = linkText
+
+    ns.db.tab = "compose"
+    compose.dirty = false
+    window:Show()
+    window:Raise()
+    ns.RefreshMainWindow()
+    if compose.noteEdit then
+        compose.noteEdit:SetText(linkText)
+    end
+    regenerate(true)
+    if compose.messageEdit then
+        local currentMsg = compose.messageEdit:GetText() or ""
+        if linkText ~= "" and not currentMsg:find(linkText, 1, true) then
+            local combined = ns.ClampChat((currentMsg ~= "" and (currentMsg .. " ") or "") .. linkText, POST_BYTES)
+            compose.messageEdit.programmatic = true
+            compose.messageEdit:SetText(combined)
+            compose.messageEdit.programmatic = false
+        end
+        compose.UpdateByteCount()
+        compose.UpdateSendButton()
+    end
+    return true
+end
+
 function ns.ToggleMainWindow(tab)
     if not ns.db then return end
     if not window then buildWindow() end
@@ -1535,3 +2124,10 @@ function ns.ResetMainWindowPosition()
 end
 
 ns.OnPostsChanged(function() ns.RefreshMainWindow() end)
+
+local GroupFinderAPI = _G.BayzUI_GroupFinderAPI or {}
+_G.BayzUI_GroupFinderAPI = GroupFinderAPI
+GroupFinderAPI.OpenForQuest = ns.OpenForQuest
+GroupFinderAPI.OpenForDungeon = ns.OpenForDungeon
+GroupFinderAPI.GetPostTranslation = ns.GetPostTranslation
+GroupFinderAPI.GetDungeonWishlist = ns.GetDungeonWishlist

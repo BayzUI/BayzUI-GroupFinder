@@ -338,9 +338,12 @@ function ns.PostVisible(post)
     if post.kind == "lfg" and not db.showLFG then return false end
     if post.boost and db.hideBoost then return false end
 
-    if db.myRoleOnly and post.kind == "lfm" and type(post.roles) == "table" then
-        local roles = post.roles
-        if (roles.tank or roles.healer or roles.dps) and not roles[db.myRole or "dps"] then return false end
+    local wantTank, wantHeal, wantDps = db.filterTank, db.filterHealer, db.filterDps
+    if wantTank or wantHeal or wantDps then
+        local roles = type(post.roles) == "table" and post.roles or nil
+        if not roles or not ((wantTank and roles.tank) or (wantHeal and roles.healer) or (wantDps and roles.dps)) then
+            return false
+        end
     end
     if db.myLevelOnly and ns.DungeonByKey[post.key] then
         local fits = false
@@ -352,11 +355,30 @@ function ns.PostVisible(post)
     return true
 end
 
+local CUSTOM_DUNGEONS = {
+    thanes = true, rol = true, excav = true, dala = true,
+    drowned = true, krol = true, alcaz = true, blackmaw = true, shaper = true,
+}
+ns.CustomDungeonKeys = CUSTOM_DUNGEONS
+
 local function postInCategory(post, category)
     if category == "all" then return true end
     if category == "mylevel" then
         for _, key in ipairs(post.keys) do
             if ns:DungeonFitsLevel(key) then return true end
+        end
+        return false
+    end
+    if category == "raid" then
+        for _, key in ipairs(post.keys) do
+            local dungeon = ns.DungeonByKey[key]
+            if dungeon and dungeon.raidSize ~= nil then return true end
+        end
+        return false
+    end
+    if category == "custom" then
+        for _, key in ipairs(post.keys) do
+            if CUSTOM_DUNGEONS[key] then return true end
         end
         return false
     end
@@ -452,11 +474,16 @@ function ns.GetFilteredPosts(category, search)
 end
 
 function ns.CountByCategory()
-    local counts = { all = 0, mylevel = 0 }
+    local counts = { all = 0, mylevel = 0, raid = 0, custom = 0, lfm = 0, lfg = 0 }
     for _, post in ipairs(frozen or ns.Posts) do
         if ns.PostVisible(post) then
             counts.all = counts.all + 1
-            local fits, counted = false, {}
+            if post.kind == "lfg" then
+                counts.lfg = counts.lfg + 1
+            else
+                counts.lfm = counts.lfm + 1
+            end
+            local fits, isRaid, isCustom, counted = false, false, false, {}
             for _, key in ipairs(post.keys) do
                 if not counted[key] then
                     counted[key] = true
@@ -467,9 +494,13 @@ function ns.CountByCategory()
                     counted[dungeon.parent] = true
                     counts[dungeon.parent] = (counts[dungeon.parent] or 0) + 1
                 end
+                if dungeon and dungeon.raidSize ~= nil then isRaid = true end
+                if CUSTOM_DUNGEONS[key] then isCustom = true end
                 if ns:DungeonFitsLevel(key) then fits = true end
             end
             if fits then counts.mylevel = counts.mylevel + 1 end
+            if isRaid then counts.raid = counts.raid + 1 end
+            if isCustom then counts.custom = counts.custom + 1 end
         end
     end
     return counts
@@ -477,6 +508,174 @@ end
 
 local ALERT_COOLDOWN = 300
 local keywordSetting, alertKeywords = "", {}
+
+local WISHLIST_KEY_ALIASES = {
+    krol = "kroldok", kroldok = "krol",
+    dme = "dmeast", dmeast = "dme",
+    dmw = "dmwest", dmwest = "dmw",
+    dmn = "dmnorth", dmnorth = "dmn",
+}
+
+local wishlistCache = {}
+local wishlistBoundProvider = nil
+local wishlistAlerted = {}
+local wishlistAlertCount = 0
+
+function ns.InvalidateWishlistCache()
+    wipe(wishlistCache)
+end
+
+local function ensureWishlistListener(bg)
+    if not bg or wishlistBoundProvider == bg then return end
+    wishlistBoundProvider = bg
+    wipe(wishlistCache)
+    if type(bg.OnWishlistChanged) == "function" then
+        pcall(bg.OnWishlistChanged, function()
+            wipe(wishlistCache)
+            if ns.RefreshMainWindow then ns.RefreshMainWindow() end
+        end)
+    end
+end
+
+local function normalizeWishItems(raw)
+    if type(raw) ~= "table" then return {} end
+    local out, seen = {}, {}
+    for _, entry in ipairs(raw) do
+        local id, name, boss
+        if type(entry) == "table" then
+            id = tonumber(entry.itemID or entry.id)
+            name = ns.SafeString(entry.name or entry.itemName or entry.title)
+            boss = ns.SafeString(entry.boss or entry.bossName or entry.npc or entry.source) or ""
+        elseif type(entry) == "string" and not ns.IsSecret(entry) then
+            name = entry
+            boss = ""
+        end
+        if not name or name == "" then
+            name = id and ("#" .. tostring(id)) or nil
+        end
+        if name then
+            local dedup = id and ("id:" .. tostring(id)) or ("n:" .. name)
+            if not seen[dedup] then
+                seen[dedup] = true
+                out[#out + 1] = { id = id, name = name, boss = boss }
+            end
+        end
+    end
+    return out
+end
+
+local function queryBestGearDungeon(bg, key)
+    local ok, raw = pcall(bg.GetWishlistByDungeon, key)
+    if ok and type(raw) == "table" and #raw > 0 then
+        return normalizeWishItems(raw)
+    end
+    local alt = WISHLIST_KEY_ALIASES[key]
+    if alt then
+        local okAlt, rawAlt = pcall(bg.GetWishlistByDungeon, alt)
+        if okAlt and type(rawAlt) == "table" and #rawAlt > 0 then
+            return normalizeWishItems(rawAlt)
+        end
+    end
+    return nil
+end
+
+function ns.GetDungeonWishlist(dungeonKey)
+    if type(dungeonKey) ~= "string" or dungeonKey == "" then return {} end
+    local bg = rawget(_G, "BayzUI_BestGear")
+    if type(bg) ~= "table" or type(bg.GetWishlistByDungeon) ~= "function" then
+        if wishlistBoundProvider then
+            wishlistBoundProvider = nil
+            wipe(wishlistCache)
+        end
+        return {}
+    end
+    ensureWishlistListener(bg)
+    local cached = wishlistCache[dungeonKey]
+    if cached ~= nil then return cached end
+
+    local items = queryBestGearDungeon(bg, dungeonKey)
+    if not items then
+        local merged, seen = {}, {}
+        for _, d in ipairs(ns.Dungeons or {}) do
+            if d.parent == dungeonKey then
+                local sub = queryBestGearDungeon(bg, d.key)
+                if sub then
+                    for _, it in ipairs(sub) do
+                        local dk = it.id and ("id:" .. tostring(it.id)) or ("n:" .. it.name)
+                        if not seen[dk] then
+                            seen[dk] = true
+                            merged[#merged + 1] = it
+                        end
+                    end
+                end
+            end
+        end
+        items = merged
+    end
+    wishlistCache[dungeonKey] = items
+    return items
+end
+
+function ns.GetPostWishlist(post)
+    if type(post) ~= "table" or type(post.keys) ~= "table" then return {} end
+    local bg = rawget(_G, "BayzUI_BestGear")
+    if type(bg) ~= "table" or type(bg.GetWishlistByDungeon) ~= "function" then return {} end
+    local out, seen = {}, {}
+    local function appendKey(k)
+        local list = ns.GetDungeonWishlist(k)
+        for _, it in ipairs(list) do
+            local dk = it.id and ("id:" .. tostring(it.id)) or ("n:" .. it.name)
+            if not seen[dk] then
+                seen[dk] = true
+                out[#out + 1] = it
+            end
+        end
+    end
+    for _, key in ipairs(post.keys) do
+        appendKey(key)
+        local d = ns.DungeonByKey and ns.DungeonByKey[key]
+        if d and d.parent and #out == 0 then
+            appendKey(d.parent)
+        end
+    end
+    return out
+end
+
+local function toastWishlistMatch(post, wish)
+    if not wish or #wish == 0 then return false end
+    local listingKey = tostring(post.sender or "") .. "\1" .. tostring(post.key or "") .. "\1" .. ns.LowerText(post.text or "")
+    if wishlistAlerted[listingKey] then return false end
+    if wishlistAlertCount >= 256 then
+        wipe(wishlistAlerted)
+        wishlistAlertCount = 0
+    end
+    wishlistAlerted[listingKey] = post.time or GetTime()
+    wishlistAlertCount = wishlistAlertCount + 1
+    post.wishlistAlert = true
+
+    local names = {}
+    for _, key in ipairs(post.keys) do names[#names + 1] = ns:GetDungeonName(key) end
+    local dungeonStr = table.concat(names, " / ")
+    local itemSummary = wish[1].name
+    if #wish > 1 then
+        itemSummary = itemSummary .. " (+" .. tostring(#wish - 1) .. ")"
+    end
+    local title = string.format(ns:L("bisAlertTitle"), dungeonStr)
+    local link = "|Hplayer:" .. post.sender .. "|h[" .. post.shortName .. "]|h"
+    local chatMsg = "|cffffd140" .. title .. "|r |cffffe58f[" .. itemSummary .. "]|r " .. link .. ": " .. post.text
+    ns.Print(chatMsg)
+
+    local errFrame = rawget(_G, "UIErrorsFrame")
+    if errFrame and type(errFrame.AddMessage) == "function" then
+        local toastText = "|cffffd140" .. title .. " — " .. itemSummary .. " (" .. post.shortName .. ")|r"
+        pcall(errFrame.AddMessage, errFrame, toastText, 1.0, 0.82, 0.25)
+    end
+    if ns.db and ns.db.alertSound then
+        local sound = SOUNDKIT and (SOUNDKIT.TELL_MESSAGE or SOUNDKIT.IG_PLAYER_INVITE)
+        if sound then pcall(PlaySound, sound, "Master") end
+    end
+    return true
+end
 
 local function matchAlertKeywords(post)
     local setting = ns.SafeString(ns.db.alertKeywords) or ""
@@ -581,6 +780,12 @@ end
 
 local function alertIfNeeded(post)
     if post.mine or not ns.PostVisible(post) then return end
+    if ns.db and ns.db.alertWishlist and post.kind == "lfm" and not post.boost then
+        local wish = ns.GetPostWishlist(post)
+        if #wish > 0 then
+            toastWishlistMatch(post, wish)
+        end
+    end
     local matches, text = matchAlertKeywords(post)
     post.alertKeywords = matches
     if not (matches or shouldAlert(post)) or not alert(post) then return end
@@ -670,12 +875,19 @@ function ns.StartCollector()
     end
     pcall(frame.RegisterEvent, frame, "PLAYER_LEVEL_UP")
     pcall(frame.RegisterEvent, frame, "PLAYER_REGEN_ENABLED")
+    pcall(frame.RegisterEvent, frame, "PLAYER_LOGIN")
     frame:SetScript("OnEvent", function(_, event, ...)
         if event == "PLAYER_LEVEL_UP" then
             notify()
             return
         elseif event == "PLAYER_REGEN_ENABLED" then
             pcall(ns.FlushPendingAlerts)
+            return
+        elseif event == "PLAYER_LOGIN" then
+            local bg = rawget(_G, "BayzUI_BestGear")
+            if type(bg) == "table" and type(bg.GetWishlistByDungeon) == "function" then
+                ensureWishlistListener(bg)
+            end
             return
         end
         local ok, err = pcall(onChat, event, ...)

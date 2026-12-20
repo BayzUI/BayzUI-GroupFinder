@@ -461,6 +461,38 @@ function ns.MyClassRoles()
     return CLASS_ROLES[class] or { dps = true }
 end
 
+local LOCALE_TO_LANG = {
+    koKR = "ko", enUS = "en", enGB = "en",
+    deDE = "de", frFR = "fr", esES = "es", esMX = "es",
+    ruRU = "ru", zhCN = "zhCN", zhTW = "zhTW", jaJP = "ja",
+}
+
+local LANG_TO_DUNGEON_LOCALE = {
+    ko = "koKR", en = "enUS", de = "deDE", fr = "frFR",
+    es = "esES", ru = "ruRU", zh = "zhCN", zhCN = "zhCN", zhTW = "zhTW", ja = "enUS",
+}
+
+function ns.PlayerLangCode()
+    local active = (type(ns.GetActiveLang) == "function" and ns:GetActiveLang())
+        or (type(GetLocale) == "function" and GetLocale())
+        or "enUS"
+    return LOCALE_TO_LANG[active] or "en"
+end
+
+function ns.SameLangBase(a, b)
+    if type(a) ~= "string" or type(b) ~= "string" then return false end
+    local ba = (a == "zhCN" or a == "zhTW") and "zh" or a:lower()
+    local bb = (b == "zhCN" or b == "zhTW") and "zh" or b:lower()
+    return ba == bb
+end
+
+function ns.DungeonNameForLang(key, langCode)
+    local dungeon = ns.DungeonByKey and ns.DungeonByKey[key]
+    if not dungeon or type(dungeon.name) ~= "table" then return "" end
+    local loc = LANG_TO_DUNGEON_LOCALE[langCode] or "enUS"
+    return dungeon.name[loc] or dungeon.name.enUS or ""
+end
+
 local JOIN_ROLE = {
     ko = { tank = "탱으로", healer = "힐로", dps = "딜로" },
     en = { tank = "tank", healer = "healer", dps = "DPS" },
@@ -468,31 +500,64 @@ local JOIN_ROLE = {
 
 function ns.BuildJoinWhisper(post, role)
     local lang = chatLang()
-    local className = UnitClass("player") or ""
+    local okClass, rawClassName, rawClassFile = pcall(UnitClass, "player")
+    local className = (okClass and ns.SafeString(rawClassName)) or ""
+    local classFile = (okClass and ns.SafeString(rawClassFile)) or nil
     local level = ns.PlayerLevel()
+
+    local langMatchOn = not ns.db or ns.db.langMatchWhisper ~= false
+    local api = rawget(_G, "BayzUI_TranslatorAPI")
+    if langMatchOn and type(api) == "table"
+        and type(api.DetectLanguage) == "function"
+        and type(api.FormatJoinWhisper) == "function"
+        and type(post) == "table" then
+        local postText = ns.SafeString(post.text)
+        if postText and postText ~= "" then
+            local srcLang = post._detectedLang
+            if srcLang == nil then
+                local okDet, det = pcall(api.DetectLanguage, postText)
+                srcLang = (okDet and ns.SafeString(det)) or false
+                post._detectedLang = srcLang
+            end
+            local myLang = ns.PlayerLangCode()
+            if srcLang and not ns.SameLangBase(srcLang, myLang) then
+                local extraDungeon = ""
+                if type(post.keys) == "table" and #post.keys == 1 then
+                    extraDungeon = ns.DungeonNameForLang(post.keys[1], srcLang)
+                end
+                local okFmt, formatted = pcall(api.FormatJoinWhisper, srcLang, level, classFile or className, role, extraDungeon ~= "" and extraDungeon or nil)
+                if okFmt and ns.SafeString(formatted) and formatted ~= "" then
+                    return clampChat(formatted), srcLang
+                end
+            end
+        end
+    end
+
     local dungeon = ""
     if type(post) == "table" and type(post.keys) == "table" and #post.keys == 1 then
         dungeon = chatDungeonName(post.keys[1], lang)
     end
     if lang == "ko" then
         return clampChat((dungeon ~= "" and (dungeon .. " ") or "") .. JOIN_ROLE.ko[role]
-            .. " 같이 가도 될까요? " .. level .. "레벨 " .. className .. "입니다.")
+            .. " 같이 가도 될까요? " .. level .. "레벨 " .. className .. "입니다."), nil
     end
     return clampChat("Hi! Can I join" .. (dungeon ~= "" and (" " .. dungeon) or "") .. " as "
-        .. JOIN_ROLE.en[role] .. "? Level " .. level .. " " .. className .. ".")
+        .. JOIN_ROLE.en[role] .. "? Level " .. level .. " " .. className .. "."), nil
 end
 
 local joinSentAt = {}
 
 function ns.SendJoinWhisper(post, role)
-    if type(post) ~= "table" or type(post.sender) ~= "string" or post.sender == "" then return false end
-    if not JOIN_ROLE.en[role] then return false end
-    local last = joinSentAt[post.sender]
-    if last and GetTime() - last < 5 then return false end
+    local sender = type(post) == "table" and ns.SafeString(post.sender) or nil
+    if not sender or sender == "" then return false, nil, nil end
+    if not JOIN_ROLE.en[role] then return false, nil, nil end
+    local last = joinSentAt[sender]
+    if last and GetTime() - last < 5 then return false, nil, nil end
 
-    local ok = sendChat(ns.BuildJoinWhisper(post, role), "WHISPER", post.sender)
-    if ok then joinSentAt[post.sender] = GetTime() end
-    return ok and true or false
+    local msg, targetLang = ns.BuildJoinWhisper(post, role)
+    local ok = sendChat(msg, "WHISPER", sender)
+    if ok then joinSentAt[sender] = GetTime() end
+    return ok and true or false, msg, targetLang
 end
 
 function ns.InvitePlayer(name)

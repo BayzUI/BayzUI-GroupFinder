@@ -68,12 +68,26 @@ local function ensureWindow()
         tabs = {
             {
                 key = "collect",
-                text = { "수집·표시", "Collect & Display" },
+                text = function() return ns:L("optTabCollect") end,
                 sections = {
                     {
                         column = 1,
                         text = function() return ns:L("secCollect") end,
                         rows = {
+                            { kind = "note", key = "liveStatus", lines = 1,
+                                tip = function() return ns:L("optStatusTip") end,
+                                text = function()
+                                    local counts = ns.CountByCategory and ns.CountByCategory() or {}
+                                    local lfg = ns.GetJoinedLFGChannel and ns.GetJoinedLFGChannel()
+                                    local lfgTxt = lfg and format(ns:L("kpiChanIn"), lfg.id) or ns:L("kpiChanOut")
+                                    local lid = ns.CurrentLayerInfo and ns.CurrentLayerInfo() or nil
+                                    local lst = ns.GetLayerSwapStatus and ns.GetLayerSwapStatus() or {}
+                                    local layerTxt = lid and format(ns:L("kpiLayer"), lid, lst.otherPeers or 0)
+                                        or format(ns:L("kpiLayerOff"), lst.otherPeers or 0)
+                                    local notes = ns.ListPlayerNotes and #ns.ListPlayerNotes("") or 0
+                                    return format(ns:L("optStatusSummary"), #(ns.Posts or {}), counts.mylevel or 0,
+                                        lfgTxt, layerTxt, blockedCount(), notes)
+                                end },
                             { kind = "choice", key = "language", list = true,
                                 text = function() return ns:L("language") end,
                                 options = langOptions,
@@ -116,8 +130,11 @@ local function ensureWindow()
                         rows = {
                             toggleRow("myLevelOnly", "optMyLevel"),
                             toggleRow("hideBoost", "optHideBoost"),
+                            toggleRow("autoTranslate", "optAutoTranslate"),
+                            toggleRow("langMatchWhisper", "optLangMatchWhisper"),
                             toggleRow("showIcon", "optIcon", function(v) ns.SetLauncherShown(v) end),
                             toggleRow("alertMyLevel", "optAlertMyLevel"),
+                            toggleRow("alertWishlist", "optAlertWishlist"),
                             toggleRow("alertSound", "optSound"),
                             { kind = "note", key = "watchHint", lines = 2,
                                 text = function() return ns:L("watchHint") end },
@@ -127,7 +144,7 @@ local function ensureWindow()
             },
             {
                 key = "manage",
-                text = { "인사·관리", "Greetings & Support" },
+                text = function() return ns:L("optTabManage") end,
                 sections = {
                     {
                         column = 1,
@@ -140,7 +157,7 @@ local function ensureWindow()
                     },
                     {
                         column = 2,
-                        text = { "도구·초기화·후원", "Tools, Reset & Support" },
+                        text = function() return ns:L("optSecTools") end,
                         rows = {
                             { kind = "action", key = "openMain", text = function() return ns:L("panelOpen") end,
                                 run = function() ns.ToggleMainWindow("browse") end },

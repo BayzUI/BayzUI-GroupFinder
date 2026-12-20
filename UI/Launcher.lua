@@ -91,6 +91,15 @@ function ns.CreateLauncher()
             gp.EndLauncherDrag(self)
         end
     end)
+    button:HookScript("OnHide", function(self)
+        if self.dragging or self.moving then
+            local gp = _G.BayzUI_GamePad or ns.GamePad
+            if gp and gp.EndLauncherDrag then
+                gp.EndLauncherDrag(self)
+            end
+        end
+        if GameTooltip and GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+    end)
     button:SetScript("OnClick", function(self, mouse)
         if self.dragging then return end
         if mouse == "RightButton" then

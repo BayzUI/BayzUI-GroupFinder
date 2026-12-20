@@ -65,7 +65,7 @@ ns.Dungeons = {
       name = { koKR = "울다만", enUS = "Uldaman", deDE = "Uldaman", frFR = "Uldaman", esES = "Uldaman", ruRU = "Ульдаман", zhCN = "奥达曼", zhTW = "奧達曼" },
       keys = { "울다만", "울다", "ulda", "uldaman", "uld" } },
     { key = "zf", min = 44, max = 54,
-      name = { koKR = "줄파락", enUS = "Zul'Farak", deDE = "Zul'Farrak", frFR = "Zul’Farrak", esES = "Zul'Farrak", ruRU = "Зул'Фаррак", zhCN = "祖尔法兰克", zhTW = "祖爾法拉克" },
+      name = { koKR = "줄파락", enUS = "Zul'Farrak", deDE = "Zul'Farrak", frFR = "Zul’Farrak", esES = "Zul'Farrak", ruRU = "Зул'Фаррак", zhCN = "祖尔法兰克", zhTW = "祖爾法拉克" },
       keys = { "줄파락", "줄파", "zf", "zul'farrak", "zulfarrak", "farrak" } },
     { key = "mara", min = 46, max = 55,
       name = { koKR = "마라우돈", enUS = "Maraudon", deDE = "Maraudon", frFR = "Maraudon", esES = "Maraudon", ruRU = "Мародон", zhCN = "玛拉顿", zhTW = "瑪拉頓" },
