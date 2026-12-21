@@ -1702,6 +1702,7 @@ local function buildWindow()
     lp.swapBtn = UIKit:CreateButton(layerBox, 186, 26, "", true, "GameFontHighlightSmall")
     lp.swapBtn:SetPoint("TOPRIGHT", -10, -10)
     lp.swapBtn:SetScript("OnClick", function() if ns.RequestLayerSwap then ns.RequestLayerSwap() end end)
+    lp.swapBtn.tooltip = function() return ns:L("tipLayerSwap") end
 
     lp.autoInvBtn = UIKit:CreateButton(layerBox, 186, 22, "", false, "GameFontHighlightSmall")
     lp.autoInvBtn:SetPoint("BOTTOMRIGHT", -10, 8)
@@ -1709,6 +1710,7 @@ local function buildWindow()
         ns.db.layerAutoHost = not (ns.db.layerAutoHost ~= false)
         ns.RefreshMainWindow()
     end)
+    lp.autoInvBtn.tooltip = function() return ns:L("tipLayerAutoHost") end
 
     lp.layerInfo = layerBox:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     lp.layerInfo:SetPoint("TOPLEFT", 12, -11)
@@ -1780,11 +1782,13 @@ local function buildWindow()
     addIgnore:SetPoint("TOPRIGHT", -10, -34)
     if ns.Skin then ns.Skin.Button(addIgnore, "red") end
     addIgnore:SetScript("OnClick", function() submitNote("ignore") end)
+    addIgnore.tooltip = function() return ns:L("tipNoteIgnore") end
     lp.addIgnore = addIgnore
 
     local addWatch = UIKit:CreateButton(noteBox, 88, 24, "", false, "GameFontHighlightSmall")
     addWatch:SetPoint("RIGHT", addIgnore, "LEFT", -4, 0)
     addWatch:SetScript("OnClick", function() submitNote("watch") end)
+    addWatch.tooltip = function() return ns:L("tipNoteWatch") end
     lp.addWatch = addWatch
 
     reasonBox:SetPoint("RIGHT", addWatch, "LEFT", -6, 0)
@@ -1848,9 +1852,30 @@ local function buildWindow()
             lp.layerHint:SetText(ns:L("layerHintReady"))
         end
         lp.swapBtn:SetLabel(st.active and ns:L("layerSwapCancel") or ns:L("layerSwapAuto"))
-        local hostOn = (ns.db.layerAutoHost ~= false)
-        lp.autoInvBtn:SetLabel(string.format(ns:L("layerAutoHost"), ns:L(hostOn and "stateOn" or "stateOff")))
-        lp.autoInvBtn:SetActive(hostOn)
+        local hostOn, hostReady, hostReason = (ns.db.layerAutoHost ~= false), true, nil
+        if ns.GetLayerHostStatus then
+            hostOn, hostReady, hostReason = ns.GetLayerHostStatus()
+        end
+        local hostStateText
+        if not hostOn then
+            hostStateText = ns:L("stateOff")
+        elseif hostReady then
+            hostStateText = ns:L("stateOn")
+        elseif hostReason == "group" then
+            hostStateText = ns:L("hostPauseGroup")
+        elseif hostReason == "instance" then
+            hostStateText = ns:L("hostPauseInstance")
+        elseif hostReason == "combat" then
+            hostStateText = ns:L("hostPauseCombat")
+        elseif hostReason == "taxi" then
+            hostStateText = ns:L("hostPauseTaxi")
+        elseif hostReason == "lfg" then
+            hostStateText = ns:L("hostPauseLfg")
+        else
+            hostStateText = ns:L("hostPauseStandby")
+        end
+        lp.autoInvBtn:SetLabel(string.format(ns:L("layerAutoHost"), hostStateText))
+        lp.autoInvBtn:SetActive(hostOn and hostReady)
 
         local list = ns.ListPlayerNotes and ns.ListPlayerNotes("") or {}
         lp.noteTitle:SetText(string.format(ns:L("noteTitle"), #list))
@@ -1873,6 +1898,7 @@ local function buildWindow()
         if ns.IsBrowsePaused() then ns.ToggleBrowsePause() end
         ns.ClearPosts()
     end)
+    window.clearBtn.tooltip = function() return ns:L("tipClearPosts") end
     local function footerButton(width, previous, action)
         local b = UIKit:CreateButton(window, width, 22, "", false, "GameFontHighlightSmall")
         b:SetPoint("RIGHT", previous, "LEFT", -4, 0)
@@ -1880,8 +1906,11 @@ local function buildWindow()
         return b
     end
     window.restore = footerButton(98, window.clearBtn, function() ns.RestoreBrowsePosts(true) end)
+    window.restore.tooltip = function() return ns:L("tipRestorePosts") end
     window.pause = footerButton(142, window.restore, ns.ToggleBrowsePause)
+    window.pause.tooltip = function() return ns:L("tipPauseFeed") end
     window.sort = footerButton(100, window.pause, function() ns.db.sortBySender = not ns.db.sortBySender end)
+    window.sort.tooltip = function() return ns:L("tipSortSender") end
     window.version = window:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     window.version:SetPoint("RIGHT", window.clearBtn, "LEFT", -12, 0)
 

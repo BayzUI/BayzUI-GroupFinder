@@ -150,6 +150,7 @@ end
 
 local chatAlertTimes = {}
 local CHAT_ALERT_COOLDOWN = 120
+local cachedRawKeywords, cachedKeywords = nil, nil
 
 function LayerAndNotes.CheckChatKeywords(message, sender)
     if not (ns.db and ns.db.alertAllChat ~= false) then return nil end
@@ -163,12 +164,24 @@ function LayerAndNotes.CheckChatKeywords(message, sender)
     if selfName and normalizeKey(author) == normalizeKey(selfName) then return nil end
     if ns.GetPlayerNote(author) and ns.GetPlayerNote(author).kind == "ignore" then return nil end
 
+    if rawKeywords ~= cachedRawKeywords then
+        cachedRawKeywords = rawKeywords
+        cachedKeywords = {}
+        for entry in rawKeywords:gsub("，", ","):gmatch("[^,\r\n]+") do
+            local kw = entry:gsub("^%s+", ""):gsub("%s+$", "")
+            if kw ~= "" then
+                cachedKeywords[#cachedKeywords + 1] = { raw = kw, low = kw:lower() }
+            end
+        end
+    end
+    if #cachedKeywords == 0 then return nil end
+
     local lower = msg:lower()
     local hits = {}
-    for entry in rawKeywords:gsub("，", ","):gmatch("[^,\r\n]+") do
-        local kw = entry:gsub("^%s+", ""):gsub("%s+$", "")
-        if kw ~= "" and lower:find(kw:lower(), 1, true) then
-            hits[#hits + 1] = kw
+    for i = 1, #cachedKeywords do
+        local entry = cachedKeywords[i]
+        if lower:find(entry.low, 1, true) then
+            hits[#hits + 1] = entry.raw
         end
     end
     if #hits == 0 then return nil end
@@ -190,11 +203,17 @@ function LayerAndNotes.CheckChatKeywords(message, sender)
 end
 
 local currentLayerID = nil
+local currentLayerInstanceID = nil
 local lastLayerChangeAt = 0
 local layerObservedAt = 0
 local LAYER_SWAP_COOLDOWN = 300
+local LAYER_STALE_SEC = 600
 local SWAP_TIMEOUT = 12
 local AUTO_LEAVE_DELAY = 6
+local HOST_INVITE_LOCK = 10
+local HOST_POST_LEAVE_CD = 3
+local hostLockUntil = 0
+local wasGrouped = false
 
 local visitedLayers = {}
 local peerLayers = {}
@@ -323,11 +342,83 @@ local function finishSwapPartyLeave(reasonMsg)
     if ns.RefreshMainWindow then pcall(ns.RefreshMainWindow) end
 end
 
+local function isGrouped()
+    if type(IsInRaid) == "function" then
+        local ok, r = pcall(IsInRaid)
+        if ok and not ns.IsSecret(r) and r then return true end
+    end
+    if type(IsInGroup) == "function" then
+        local ok, g = pcall(IsInGroup)
+        if ok and not ns.IsSecret(g) and g then return true end
+        local home = rawget(_G, "LE_PARTY_CATEGORY_HOME")
+        if home then
+            local okH, gH = pcall(IsInGroup, home)
+            if okH and not ns.IsSecret(gH) and gH then return true end
+        end
+        local inst = rawget(_G, "LE_PARTY_CATEGORY_INSTANCE")
+        if inst then
+            local okI, gI = pcall(IsInGroup, inst)
+            if okI and not ns.IsSecret(gI) and gI then return true end
+        end
+    end
+    if type(GetNumGroupMembers) == "function" then
+        local ok, n = pcall(GetNumGroupMembers)
+        if ok and type(n) == "number" and not ns.IsSecret(n) and n > 0 then return true end
+    end
+    if type(GetNumSubgroupMembers) == "function" then
+        local ok, n = pcall(GetNumSubgroupMembers)
+        if ok and type(n) == "number" and not ns.IsSecret(n) and n > 0 then return true end
+    end
+    return false
+end
+
+local function isInRestrictedInstance()
+    if type(IsInInstance) == "function" then
+        local ok, inInst, instType = pcall(IsInInstance)
+        if ok and not ns.IsSecret(inInst) and inInst then return true end
+        if ok and type(instType) == "string" and not ns.IsSecret(instType) and instType ~= "" and instType ~= "none" then
+            return true
+        end
+    end
+    return false
+end
+
+local function currentContinentID()
+    if type(GetInstanceInfo) == "function" then
+        local ok, _, instType, _, _, _, _, _, instID = pcall(GetInstanceInfo)
+        if ok and type(instID) == "number" and not ns.IsSecret(instID) then
+            if type(instType) == "string" and instType ~= "" and instType ~= "none" then
+                return nil
+            end
+            return instID
+        end
+    end
+    return nil
+end
+
+local function hasActiveQueueOrListing()
+    if C_LFGList and type(C_LFGList.HasActiveEntryInfo) == "function" then
+        local ok, active = pcall(C_LFGList.HasActiveEntryInfo)
+        if ok and not ns.IsSecret(active) and active then return true end
+    end
+    if type(GetBattlefieldStatus) == "function" then
+        for i = 1, 3 do
+            local ok, status = pcall(GetBattlefieldStatus, i)
+            if ok and type(status) == "string" and not ns.IsSecret(status)
+                and (status == "confirm" or status == "active") then
+                return true
+            end
+        end
+    end
+    return false
+end
+
 function LayerAndNotes.ObserveUnit(unit)
+    if isInRestrictedInstance() then return nil end
     if type(UnitGUID) ~= "function" then return nil end
     local ok, guid = pcall(UnitGUID, unit)
     if not ok then return nil end
-    local z = LayerAndNotes.ParseLayerFromGUID(guid)
+    local z, instID = LayerAndNotes.ParseLayerFromGUID(guid)
     if not z then return nil end
     local now = nowSec()
     local prev = currentLayerID
@@ -335,10 +426,12 @@ function LayerAndNotes.ObserveUnit(unit)
         lastLayerChangeAt = now
     end
     currentLayerID = z
+    if instID and instID >= 0 then currentLayerInstanceID = instID end
     layerObservedAt = now
     visitedLayers[z] = now
     local share = getShare()
-    if share and type(share.SetCurrentLayer) == "function" then
+    if share and type(share.SetCurrentLayer) == "function" and (prev ~= z or not LayerAndNotes._layerShared) then
+        LayerAndNotes._layerShared = true
         pcall(share.SetCurrentLayer, z)
     end
 
@@ -398,30 +491,47 @@ function ns.PingLayerPeers(force)
     return sendSilent(format("PING|%d|%d", currentLayerID or 0, currentPlayerMapID()))
 end
 
-local function canHostLayerSwap()
-    if ns.db and ns.db.layerAutoHost == false then return false end
-    if not currentLayerID or currentLayerID <= 0 then return false end
-    if type(InCombatLockdown) == "function" and InCombatLockdown() then return false end
-    if type(UnitAffectingCombat) == "function" and UnitAffectingCombat("player") then return false end
-    if type(IsInInstance) == "function" and IsInInstance() then return false end
-    if type(UnitIsDeadOrGhost) == "function" and UnitIsDeadOrGhost("player") then return false end
+local function getHostBlockReason()
+    if ns.db and ns.db.layerAutoHost == false then return "off" end
+    if pendingSwap then return "swapping" end
+    if isGrouped() then return "group" end
+    if isInRestrictedInstance() then return "instance" end
+    if type(InCombatLockdown) == "function" and InCombatLockdown() then return "combat" end
+    if type(UnitAffectingCombat) == "function" and UnitAffectingCombat("player") then return "combat" end
+    if type(UnitIsDeadOrGhost) == "function" and UnitIsDeadOrGhost("player") then return "dead" end
     if type(UnitIsAFK) == "function" then
         local ok, afk = pcall(UnitIsAFK, "player")
-        if ok and not ns.IsSecret(afk) and afk then return false end
+        if ok and not ns.IsSecret(afk) and afk then return "afk" end
     end
     if type(UnitIsDND) == "function" then
         local ok, dnd = pcall(UnitIsDND, "player")
-        if ok and not ns.IsSecret(dnd) and dnd then return false end
+        if ok and not ns.IsSecret(dnd) and dnd then return "afk" end
     end
-    if type(IsInRaid) == "function" and IsInRaid() then return false end
-    if type(IsInGroup) == "function" and IsInGroup() then
-        local leader = type(UnitIsGroupLeader) == "function" and UnitIsGroupLeader("player")
-        local members = (type(GetNumGroupMembers) == "function" and GetNumGroupMembers()) or 5
-        if not leader or members >= 5 then return false end
+    if type(UnitOnTaxi) == "function" then
+        local ok, taxi = pcall(UnitOnTaxi, "player")
+        if ok and not ns.IsSecret(taxi) and taxi then return "taxi" end
     end
-    return true
+    if hasActiveQueueOrListing() then return "lfg" end
+    if not currentLayerID or currentLayerID <= 0 then return "nolayer" end
+    local now = nowSec()
+    if layerObservedAt > 0 and now > 0 and (now - layerObservedAt) > LAYER_STALE_SEC then return "stale" end
+    local curInst = currentContinentID()
+    if curInst and currentLayerInstanceID and curInst ~= currentLayerInstanceID then return "stale" end
+    if hostLockUntil > now then return "busy" end
+    return nil
 end
+
+local function canHostLayerSwap()
+    return getHostBlockReason() == nil
+end
+LayerAndNotes.GetHostBlockReason = getHostBlockReason
 LayerAndNotes.CanHostLayerSwap = canHostLayerSwap
+
+function ns.GetLayerHostStatus()
+    local enabled = not (ns.db and ns.db.layerAutoHost == false)
+    local reason = getHostBlockReason()
+    return enabled, (reason == nil), reason
+end
 
 local function buildAvoidCSV()
     local now = nowSec()
@@ -449,20 +559,37 @@ function ns.RequestLayerSwap()
     if pendingSwap then
         return ns.CancelLayerSwap(false)
     end
-    if type(InCombatLockdown) == "function" and InCombatLockdown() then
+    if (type(InCombatLockdown) == "function" and InCombatLockdown())
+        or (type(UnitAffectingCombat) == "function" and UnitAffectingCombat("player")) then
         if ns.Print then ns.Print(tr("전투 중에는 위상 이동을 요청할 수 없습니다.", "Cannot request layer swap during combat.")) end
         return false
     end
-    if type(IsInInstance) == "function" and IsInInstance() then
+    if isInRestrictedInstance() then
         if ns.Print then ns.Print(tr("인스턴스 안에서는 위상 이동을 할 수 없습니다.", "Cannot swap layers inside an instance.")) end
         return false
     end
-    if type(IsInGroup) == "function" and IsInGroup() then
+    if isGrouped() then
         if ns.Print then ns.Print(tr("파티·공격대를 먼저 탈퇴한 뒤 위상 이동을 눌러 주세요.", "Leave your current group before requesting a layer swap.")) end
         return false
     end
+    if type(UnitIsDeadOrGhost) == "function" and UnitIsDeadOrGhost("player") then
+        if ns.Print then ns.Print(tr("사망·유령 상태에서는 위상 이동을 할 수 없습니다.", "Cannot swap layers while dead or ghost.")) end
+        return false
+    end
+    if type(UnitOnTaxi) == "function" then
+        local ok, taxi = pcall(UnitOnTaxi, "player")
+        if ok and not ns.IsSecret(taxi) and taxi then
+            if ns.Print then ns.Print(tr("비행 이동 중에는 위상 이동을 할 수 없습니다.", "Cannot swap layers while on a flight path.")) end
+            return false
+        end
+    end
+    if hasActiveQueueOrListing() then
+        if ns.Print then ns.Print(tr("파티 모집·전장 대기 중에는 위상 이동을 할 수 없습니다.", "Cannot swap layers while listed in LFG or queued for battleground.")) end
+        return false
+    end
     local avoid = buildAvoidCSV()
-    local payload = format("REQ|%d|%d|%s", currentLayerID or 0, currentPlayerMapID(), avoid)
+    local instPart = currentLayerInstanceID ~= nil and tostring(currentLayerInstanceID) or ""
+    local payload = format("REQ|%d|%d|%s|%s", currentLayerID or 0, currentPlayerMapID(), avoid, instPart)
     local sent = sendSilent(payload)
     if not sent then
         if ns.Print then
@@ -505,7 +632,7 @@ function LayerAndNotes.OnAddonMessage(prefix, payload, dist, sender)
     if not senderKey then return end
     if selfName and senderKey == normalizeKey(selfName) then return end
 
-    local cmd, a, b, c = payload:match("^([^|]+)|?([^|]*)|?([^|]*)|?([^|]*)$")
+    local cmd, a, b, c, d = payload:match("^([^|]+)|?([^|]*)|?([^|]*)|?([^|]*)|?([^|]*)$")
     local now = nowSec()
 
     if cmd == "PING" then
@@ -560,11 +687,13 @@ function LayerAndNotes.OnAddonMessage(prefix, payload, dist, sender)
         end
     elseif cmd == "REQ" then
         local reqLayer, reqMap = tonumber(a) or 0, tonumber(b) or 0
+        local reqInst = (type(d) == "string" and d ~= "") and tonumber(d) or nil
         if reqLayer > 0 then
             peerLayers[senderKey] = { name = sender, layer = reqLayer, mapID = reqMap, seenAt = now }
         end
         if not canHostLayerSwap() then return end
         if reqLayer > 0 and currentLayerID == reqLayer then return end
+        if reqInst ~= nil and currentLayerInstanceID ~= nil and reqInst ~= currentLayerInstanceID then return end
 
         if type(c) == "string" and c ~= "" then
             for tok in c:gmatch("[^,]+") do
@@ -583,7 +712,9 @@ function LayerAndNotes.OnAddonMessage(prefix, payload, dist, sender)
             if not canHostLayerSwap() then return end
             local claimedAt = claimedRequesters[senderKey]
             if claimedAt and (nowSec() - claimedAt) < 10 then return end
-            claimedRequesters[senderKey] = nowSec()
+            local ts = nowSec()
+            claimedRequesters[senderKey] = ts
+            hostLockUntil = ts + HOST_INVITE_LOCK
             sendSilent(format("CLAIM|%s|%d", sender, currentLayerID or 0))
             sendSilent(format("OFFER|%d|%d", currentLayerID or 0, currentPlayerMapID()), sender)
             local inv = (C_PartyInfo and C_PartyInfo.InviteUnit) or _G.InviteUnit
@@ -632,7 +763,8 @@ end
 
 local evFrame = CreateFrame("Frame")
 for _, ev in ipairs({
-    "PLAYER_LOGIN", "GROUP_ROSTER_UPDATE", "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT",
+    "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "PLAYER_REGEN_DISABLED",
+    "GROUP_ROSTER_UPDATE", "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT",
     "NAME_PLATE_UNIT_ADDED", "CHAT_MSG_CHANNEL", "CHAT_MSG_YELL", "CHAT_MSG_ADDON",
     "PARTY_INVITE_REQUEST",
 }) do
@@ -641,8 +773,30 @@ end
 evFrame:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
     if event == "PLAYER_LOGIN" then
         ensureAddonPrefix()
+        wasGrouped = isGrouped()
+    elseif event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
+        if isInRestrictedInstance() then
+            currentLayerID, currentLayerInstanceID, layerObservedAt, hostLockUntil = nil, nil, 0, 0
+            if pendingSwap and pendingSwap.phase == "searching" then ns.CancelLayerSwap(true) end
+        else
+            local curInst = currentContinentID()
+            if curInst and currentLayerInstanceID and curInst ~= currentLayerInstanceID then
+                currentLayerID, currentLayerInstanceID, layerObservedAt = nil, nil, 0
+            end
+        end
+        if ns.RefreshMainWindow then pcall(ns.RefreshMainWindow) end
+    elseif event == "PLAYER_REGEN_DISABLED" then
+        if pendingSwap and pendingSwap.phase == "searching" then
+            ns.CancelLayerSwap(true)
+        end
     elseif event == "GROUP_ROSTER_UPDATE" then
+        local nowGrouped = isGrouped()
+        if wasGrouped and not nowGrouped then
+            hostLockUntil = math.min(hostLockUntil, nowSec() + HOST_POST_LEAVE_CD)
+        end
+        wasGrouped = nowGrouped
         LayerAndNotes.CheckGroupRoster()
+        if ns.RefreshMainWindow then pcall(ns.RefreshMainWindow) end
     elseif event == "PLAYER_TARGET_CHANGED" then
         if LayerAndNotes.ObserveUnit("target") and ns.RefreshMainWindow then ns.RefreshMainWindow() end
     elseif event == "UPDATE_MOUSEOVER_UNIT" then

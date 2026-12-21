@@ -153,6 +153,15 @@ local function ensureWindow()
                             toggleRow("greetSelf", "optGreetSelf"),
                             toggleRow("greetWelcome", "optGreetWelcome"),
                             toggleRow("thankBuffs", "optThankBuffs"),
+                            toggleRow("companionLog", "optCompanionLog"),
+                            toggleRow("companionToast", "optCompanionToast"),
+                            toggleRow("chatAdFilter", "optChatAdFilter"),
+                            toggleRow("whisperInbox", "optWhisperInbox", function()
+                                if ns.ChatShield then ns.ChatShield.RefreshInboxUI() end
+                            end),
+                            toggleRow("partyGps", "optPartyGps", function()
+                                if ns.PartyGPS then ns.PartyGPS.RefreshUI() end
+                            end),
                         },
                     },
                     {
