@@ -50,6 +50,20 @@ function PartyGPS.IsCapitalZone(zone)
     return false
 end
 
+local function fullUnitName(unit)
+    if type(UnitName) ~= "function" then return nil end
+    local ok, first, second = pcall(UnitName, unit)
+    if not ok then return nil end
+    first, second = safeStr(first), safeStr(second)
+    if not first or first == "" then return nil end
+    local realm = type(GetRealmName) == "function" and safeStr((GetRealmName())) or nil
+    if second and second ~= "" and second ~= realm then
+        local sep = (type(ns.SurnameSeparator) == "function" and ns.SurnameSeparator()) or " "
+        return first .. sep .. second
+    end
+    return first
+end
+
 local function displayName(unit, rawName)
     local clean = safeStr(rawName) or ""
     clean = clean:gsub("%s*%-[^%-]*$", ""):gsub("^%s+", ""):gsub("%s+$", "")
@@ -82,6 +96,13 @@ local function unitZone(unit)
     return nil
 end
 
+local function isUnitOnTaxi(unit)
+    if type(UnitOnTaxi) ~= "function" then return false end
+    local ok, taxi = pcall(UnitOnTaxi, unit)
+    if ok and not (issecretvalue and issecretvalue(taxi)) and taxi == true then return true end
+    return false
+end
+
 function PartyGPS.CollectSnapshot(targetZone)
     local isGroup = type(IsInGroup) == "function" and select(2, pcall(IsInGroup)) == true
     local isRaid = type(IsInRaid) == "function" and select(2, pcall(IsInRaid)) == true
@@ -96,7 +117,7 @@ function PartyGPS.CollectSnapshot(targetZone)
         for i = 1, min(40, total) do
             local ok, rName, _, _, _, _, _, rZone, rOnline = pcall(GetRaidRosterInfo, i)
             if ok and safeStr(rName) then
-                local k = rName:gsub("%s*%-[^%-]*$", ""):lower()
+                local k = rName:gsub("%s*%-[^%-]*$", ""):gsub("^%s+", ""):gsub("%s+$", ""):lower()
                 if safeStr(rZone) then zoneByName[k] = rZone end
                 onlineByName[k] = (rOnline ~= false)
             end
@@ -109,37 +130,8 @@ function PartyGPS.CollectSnapshot(targetZone)
         if okI then inInst, instType = a == true, b or "none" end
     end
     local inDungeonInst = inInst and (instType == "party" or instType == "raid" or instType == "pvp" or instType == "arena")
-
-    local myZone = safeStr(targetZone)
-    local myZones = {}
-    local myMapID = nil
     local realZone = type(GetRealZoneText) == "function" and safeStr(GetRealZoneText()) or nil
-    if myZone then
-        myZones[myZone:lower()] = true
-    else
-        if inDungeonInst then
-            if type(GetInstanceInfo) == "function" then
-                local instName = safeStr((GetInstanceInfo()))
-                if instName then
-                    myZone = instName
-                    myZones[instName:lower()] = true
-                end
-            end
-            if realZone then
-                myZone = myZone or realZone
-                myZones[realZone:lower()] = true
-            end
-            local pMapZone = unitZone("player")
-            if pMapZone then myZones[pMapZone:lower()] = true end
-            myMapID = unitMapID("player")
-        elseif realZone and not PartyGPS.IsCapitalZone(realZone) then
-            myZone = realZone
-            myZones[realZone:lower()] = true
-            local pMapZone = unitZone("player")
-            if pMapZone and not PartyGPS.IsCapitalZone(pMapZone) then myZones[pMapZone:lower()] = true end
-            myMapID = unitMapID("player")
-        end
-    end
+    local playerOnTaxi = isUnitOnTaxi("player")
 
     local units = {}
     if isRaid then
@@ -149,14 +141,12 @@ function PartyGPS.CollectSnapshot(targetZone)
         for i = 1, 4 do units[#units + 1] = "party" .. i end
     end
 
-    local members = {}
-    local arrived, transit, city, offline = 0, 0, 0, 0
-    local myZoneLow = myZone and myZone:lower() or nil
+    local rawList = {}
+    local zoneCounts = {}
     for _, u in ipairs(units) do
-        local okN, raw = pcall(UnitName, u)
-        raw = okN and safeStr(raw) or nil
+        local raw = fullUnitName(u)
         if raw and raw ~= "" then
-            local key = raw:gsub("%s*%-[^%-]*$", ""):lower()
+            local key = raw:gsub("%s*%-[^%-]*$", ""):gsub("^%s+", ""):gsub("%s+$", ""):lower()
             local isSelf = (u == "player")
                 or (type(UnitIsUnit) == "function" and select(2, pcall(UnitIsUnit, u, "player")) == true)
             local isOnline = true
@@ -167,43 +157,118 @@ function PartyGPS.CollectSnapshot(targetZone)
                 isOnline = false
             end
             local uMap = unitMapID(u)
-            local z = zoneByName[key] or unitZone(u) or (isSelf and (realZone or myZone)) or ""
+            local z = zoneByName[key] or unitZone(u) or (isSelf and realZone) or ""
             local zLow = z ~= "" and z:lower() or nil
-            local isArrived = false
-            if isOnline and (myZoneLow or inDungeonInst) then
-                if zLow and myZones[zLow] then
-                    isArrived = true
-                elseif inDungeonInst and myZoneLow and zLow and (zLow:find(myZoneLow, 1, true) or myZoneLow:find(zLow, 1, true)) then
-                    isArrived = true
-                elseif myMapID and uMap and uMap == myMapID then
-                    isArrived = true
-                elseif inDungeonInst and (isSelf or (type(UnitIsVisible) == "function" and select(2, pcall(UnitIsVisible, u)) == true)) then
-                    isArrived = true
-                elseif not inDungeonInst and myZoneLow and isSelf then
-                    isArrived = true
-                end
-            end
-            local bucket
-            if not isOnline then
-                bucket = "offline"
-                offline = offline + 1
-            elseif isArrived then
-                bucket = "arrived"
-                arrived = arrived + 1
-            elseif PartyGPS.IsCapitalZone(z) then
-                bucket = "city"
-                city = city + 1
-            else
-                bucket = "transit"
-                transit = transit + 1
-            end
-            members[#members + 1] = {
+            local onTaxi = isSelf and playerOnTaxi or isUnitOnTaxi(u)
+            rawList[#rawList + 1] = {
                 unit = u,
-                name = displayName(u, raw),
+                raw = raw,
+                isSelf = isSelf,
+                isOnline = isOnline,
+                uMap = uMap,
                 zone = z,
-                bucket = bucket,
+                zLow = zLow,
+                onTaxi = onTaxi,
             }
+            if isOnline and not onTaxi and zLow and not PartyGPS.IsCapitalZone(z) then
+                local entry = zoneCounts[zLow]
+                if not entry then
+                    entry = { count = 0, label = z, mapID = uMap }
+                    zoneCounts[zLow] = entry
+                end
+                entry.count = entry.count + 1
+                if not entry.mapID and uMap then entry.mapID = uMap end
+            end
         end
+    end
+
+    local myZone = safeStr(targetZone)
+    local myZones = {}
+    local myMapID = nil
+    if myZone then
+        myZones[myZone:lower()] = true
+    elseif inDungeonInst then
+        if type(GetInstanceInfo) == "function" then
+            local instName = safeStr((GetInstanceInfo()))
+            if instName then
+                myZone = instName
+                myZones[instName:lower()] = true
+            end
+        end
+        if realZone then
+            myZone = myZone or realZone
+            myZones[realZone:lower()] = true
+        end
+        local pMapZone = unitZone("player")
+        if pMapZone then myZones[pMapZone:lower()] = true end
+        myMapID = unitMapID("player")
+    else
+        local playerGroundedLow = (not playerOnTaxi and realZone and not PartyGPS.IsCapitalZone(realZone))
+            and realZone:lower() or nil
+        local bestLow, bestEntry = nil, nil
+        for zLow, entry in pairs(zoneCounts) do
+            if not bestEntry or entry.count > bestEntry.count
+                or (entry.count == bestEntry.count and zLow == playerGroundedLow)
+                or (entry.count == bestEntry.count and bestLow ~= playerGroundedLow and zLow < bestLow) then
+                bestLow, bestEntry = zLow, entry
+            end
+        end
+        if bestEntry then
+            myZone = bestEntry.label
+            myZones[bestLow] = true
+            myMapID = bestEntry.mapID
+            if bestLow == playerGroundedLow then
+                local pMapZone = unitZone("player")
+                if pMapZone and not PartyGPS.IsCapitalZone(pMapZone) then myZones[pMapZone:lower()] = true end
+                myMapID = myMapID or unitMapID("player")
+            end
+        elseif playerGroundedLow then
+            myZone = realZone
+            myZones[playerGroundedLow] = true
+            myMapID = unitMapID("player")
+        end
+    end
+
+    local members = {}
+    local arrived, transit, city, offline = 0, 0, 0, 0
+    local myZoneLow = myZone and myZone:lower() or nil
+    for i = 1, #rawList do
+        local r = rawList[i]
+        local z = r.zone
+        if z == "" and r.isSelf and myZone and not r.onTaxi then z = myZone end
+        local zLow = z ~= "" and z:lower() or nil
+        local isArrived = false
+        if r.isOnline and not r.onTaxi and (myZoneLow or inDungeonInst) then
+            if zLow and myZones[zLow] then
+                isArrived = true
+            elseif inDungeonInst and myZoneLow and zLow and (zLow:find(myZoneLow, 1, true) or myZoneLow:find(zLow, 1, true)) then
+                isArrived = true
+            elseif myMapID and r.uMap and r.uMap == myMapID then
+                isArrived = true
+            elseif inDungeonInst and (r.isSelf or (type(UnitIsVisible) == "function" and select(2, pcall(UnitIsVisible, r.unit)) == true)) then
+                isArrived = true
+            end
+        end
+        local bucket
+        if not r.isOnline then
+            bucket = "offline"
+            offline = offline + 1
+        elseif isArrived then
+            bucket = "arrived"
+            arrived = arrived + 1
+        elseif not r.onTaxi and PartyGPS.IsCapitalZone(z) then
+            bucket = "city"
+            city = city + 1
+        else
+            bucket = "transit"
+            transit = transit + 1
+        end
+        members[#members + 1] = {
+            unit = r.unit,
+            name = displayName(r.unit, r.raw),
+            zone = z,
+            bucket = bucket,
+        }
     end
 
     local BUCKET_ORDER = { arrived = 1, transit = 2, city = 3, offline = 4 }
@@ -249,6 +314,19 @@ function PartyGPS.InferPostZone(post)
     return nil, nil
 end
 
+local function updatePillText(pill, snap)
+    if not (pill and pill.label and snap) then return end
+    pill.label:SetText(format(
+        textL("gpsSummaryFmt", "GPS: Ready %d · En route %d · City %d"),
+        snap.arrived, snap.transit, snap.city
+    ))
+    pill.label:SetTextColor(0.84, 0.93, 1.0)
+    if type(pill.label.GetStringWidth) == "function" and type(pill.SetWidth) == "function" then
+        local w = max(218, math.floor((pill.label:GetStringWidth() or 196) + 22))
+        pill:SetWidth(w)
+    end
+end
+
 local function ensureGpsUI()
     if gpsPill then return gpsPill end
     if type(CreateFrame) ~= "function" or not UIParent then return nil end
@@ -270,6 +348,14 @@ local function ensureGpsUI()
     local lbl = pill:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     lbl:SetPoint("CENTER")
     pill.label = lbl
+    pill._tick = 0
+    pill:SetScript("OnUpdate", function(self, elapsed)
+        self._tick = (self._tick or 0) + (elapsed or 0)
+        if self._tick < 3.0 then return end
+        self._tick = 0
+        if type(InCombatLockdown) == "function" and InCombatLockdown() then return end
+        PartyGPS.RefreshUI()
+    end)
     pill:SetScript("OnClick", function()
         if gpsPanel and gpsPanel:IsShown() then
             gpsPanel:Hide()
@@ -281,11 +367,15 @@ local function ensureGpsUI()
         if self.SetBackdropBorderColor then
             pcall(self.SetBackdropBorderColor, self, 0.50, 0.78, 1.0, 1.0)
         end
-        if not GameTooltip then return end
         local snap = PartyGPS.CollectSnapshot()
+        updatePillText(self, snap)
+        if not GameTooltip then return end
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
         GameTooltip:SetText(textL("gpsTipTitle", "Party / Raid GPS"), 0.52, 0.80, 1.0)
-        GameTooltip:AddLine(textL("gpsTipDesc", "Shows how many party or raid members are in your zone, en route, or in a capital city."), 0.90, 0.94, 0.98, true)
+        GameTooltip:AddLine(textL("gpsTipDesc", "Shows how many party or raid members are at the gathering zone, en route, or in a capital city."), 0.90, 0.94, 0.98, true)
+        if snap and snap.targetZone and snap.targetZone ~= "" then
+            GameTooltip:AddLine(format(textL("gpsTargetZoneFmt", "Target zone: %s"), snap.targetZone), 0.50, 0.85, 0.69)
+        end
         if snap and #snap.members > 0 then
             GameTooltip:AddLine(" ")
             local COLORS = {
@@ -321,7 +411,7 @@ local function ensureGpsUI()
     return pill
 end
 
-function PartyGPS.ShowPanel()
+function PartyGPS.ShowPanel(preSnap)
     if not gpsPanel and type(CreateFrame) == "function" and UIParent then
         local ok, p = pcall(CreateFrame, "Frame", "BayzUIPartyGPSPanel", UIParent, "BackdropTemplate")
         if not ok or not p then ok, p = pcall(CreateFrame, "Frame", "BayzUIPartyGPSPanel", UIParent) end
@@ -348,7 +438,8 @@ function PartyGPS.ShowPanel()
         end
     end
     if not gpsPanel then return end
-    local snap = PartyGPS.CollectSnapshot()
+    local snap = preSnap or PartyGPS.CollectSnapshot()
+    if gpsPill then updatePillText(gpsPill, snap) end
     local shown = min(10, #snap.members)
     gpsPanel:SetHeight(max(44, 16 + shown * 18))
     local COLORS = {
@@ -385,19 +476,15 @@ function PartyGPS.RefreshUI()
     end
     local pill = ensureGpsUI()
     if not pill then return false end
-    pill.label:SetText(format(
-        textL("gpsSummaryFmt", "GPS: Ready %d · En route %d · City %d"),
-        snap.arrived, snap.transit, snap.city
-    ))
-    pill.label:SetTextColor(0.84, 0.93, 1.0)
+    updatePillText(pill, snap)
     pill:Show()
-    if gpsPanel and gpsPanel:IsShown() then PartyGPS.ShowPanel() end
+    if gpsPanel and gpsPanel:IsShown() then PartyGPS.ShowPanel(snap) end
     return true
 end
 
 local evFrame = type(CreateFrame) == "function" and CreateFrame("Frame") or nil
 if evFrame then
-    for _, ev in ipairs({ "GROUP_ROSTER_UPDATE", "ZONE_CHANGED_NEW_AREA", "PLAYER_ENTERING_WORLD" }) do
+    for _, ev in ipairs({ "GROUP_ROSTER_UPDATE", "ZONE_CHANGED_NEW_AREA", "ZONE_CHANGED", "UNIT_AREA", "PLAYER_ENTERING_WORLD" }) do
         pcall(evFrame.RegisterEvent, evFrame, ev)
     end
     evFrame:SetScript("OnEvent", function()

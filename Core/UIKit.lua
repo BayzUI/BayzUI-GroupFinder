@@ -411,6 +411,28 @@ end
 
 local function paintMenuRow(row, item, opts, colWidth)
     local S = ns.Style
+    if item.header then
+        row.isHeader = true
+        row.hl:Hide()
+        row.box:Hide()
+        row.boxFill:Hide()
+        row.check:Hide()
+        row.sub:SetText("")
+        local col = item.color or S.accent
+        row.hdrBg:SetColorTexture(0.11, 0.15, 0.20, 0.94)
+        row.hdrBg:Show()
+        row.hdrBar:SetColorTexture(col[1], col[2], col[3], 1)
+        row.hdrBar:Show()
+        row.text:ClearAllPoints()
+        row.text:SetPoint("LEFT", 10, 0)
+        local hLabel = type(item.text) == "function" and item.text() or (item.text or "")
+        ns.FitText(row.text, hLabel, colWidth - 16, 11, 8)
+        row.text:SetTextColor(col[1], col[2], col[3], 1)
+        return
+    end
+    row.isHeader = false
+    row.hdrBg:Hide()
+    row.hdrBar:Hide()
     local multi = opts.multi and true or false
     local label = type(item.text) == "function" and item.text() or (item.text or tostring(item.value))
     local selected
@@ -422,8 +444,10 @@ local function paintMenuRow(row, item, opts, colWidth)
     row.box:SetShown(multi)
     row.boxFill:SetShown(multi)
     row.check:SetShown(multi and selected)
+    row.text:ClearAllPoints()
     row.text:SetPoint("LEFT", multi and 24 or 8, 0)
     row.sub:SetText(item.sub or "")
+    row.sub:SetTextColor(rgba(item.subColor or S.textMuted))
     local subWidth = (item.sub and item.sub ~= "") and (row.sub:GetStringWidth() + 10) or 0
     ns.FitText(row.text, ((not multi and selected) and "> " or "") .. label, colWidth - (multi and 32 or 16) - subWidth, 11, 8)
     if selected then
@@ -472,6 +496,14 @@ function UIKit:ShowMenu(anchor, items, opts)
             row.hl:SetAllPoints()
             row.hl:SetColorTexture(S.accent[1], S.accent[2], S.accent[3], 0.18)
             row.hl:Hide()
+            row.hdrBg = row:CreateTexture(nil, "BACKGROUND")
+            row.hdrBg:SetAllPoints()
+            row.hdrBg:Hide()
+            row.hdrBar = row:CreateTexture(nil, "ARTWORK")
+            row.hdrBar:SetPoint("TOPLEFT", 2, -2)
+            row.hdrBar:SetPoint("BOTTOMLEFT", 2, 2)
+            row.hdrBar:SetWidth(3)
+            row.hdrBar:Hide()
             row.box = row:CreateTexture(nil, "ARTWORK")
             row.box:SetSize(12, 12)
             row.box:SetPoint("LEFT", 7, 0)
@@ -491,7 +523,7 @@ function UIKit:ShowMenu(anchor, items, opts)
             row.sub:SetPoint("RIGHT", -6, 0)
             row.sub:SetJustifyH("RIGHT")
             row.sub:SetTextColor(rgba(S.textMuted))
-            row:SetScript("OnEnter", function(r) r.hl:Show() end)
+            row:SetScript("OnEnter", function(r) if not r.isHeader then r.hl:Show() end end)
             row:SetScript("OnLeave", function(r) r.hl:Hide() end)
             menu.rows[i] = row
         end
@@ -504,6 +536,7 @@ function UIKit:ShowMenu(anchor, items, opts)
         paintMenuRow(row, item, opts, colWidth)
         row.value = item.value
         row:SetScript("OnClick", function(r)
+            if r.isHeader then return end
             if opts.multi then
                 if r.value ~= nil and opts.onToggle then opts.onToggle(r.value) end
 

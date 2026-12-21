@@ -58,11 +58,15 @@ ns.DEFAULTS = {
     autoTranslate  = true,
     langMatchWhisper = true,
     layerAutoHost  = true,
+    layerGuildOnly = false,
+    layerAutoLeave = true,
+    layerZoneMoves = {},
     greetSelf      = true,
     greetWelcome   = true,
     thankBuffs     = true,
     showIcon       = true,
     selected       = "all",
+    sizeFilter     = "all",
     tab            = "browse",
     watch          = {},
     blocked        = {},
@@ -265,7 +269,7 @@ function ns:InitDB()
     if type(_G.BayzUI_GroupFinderDB) ~= "table" then _G.BayzUI_GroupFinderDB = {} end
     local db = _G.BayzUI_GroupFinderDB
     fillDefaults(db, self.DEFAULTS)
-    for _, key in ipairs({ "watch", "blocked", "frames", "compose", "companionLogDB" }) do
+    for _, key in ipairs({ "watch", "blocked", "frames", "compose", "companionLogDB", "layerZoneMoves" }) do
         if type(db[key]) ~= "table" then db[key] = {} end
     end
     fillDefaults(db.compose, self.COMPOSE_DEFAULTS)

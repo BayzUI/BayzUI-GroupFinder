@@ -162,6 +162,8 @@ local function ensureWindow()
                             toggleRow("partyGps", "optPartyGps", function()
                                 if ns.PartyGPS then ns.PartyGPS.RefreshUI() end
                             end),
+                            toggleRow("layerGuildOnly", "optLayerGuildOnly"),
+                            toggleRow("layerAutoLeave", "optLayerAutoLeave"),
                         },
                     },
                     {
@@ -243,6 +245,8 @@ SlashCmdList.BAYZUIGROUPFINDER = function(msg)
         ns.ShowDonatePopup()
     elseif msg == "post" or msg == "모집" then
         ns.ToggleMainWindow("compose")
+    elseif msg == "layer" or msg == "swap" or msg == "위상" then
+        if ns.RequestLayerSwap then ns.RequestLayerSwap() end
     elseif msg == "channels" or msg == "채널" then
         ns.PrintChannels()
     elseif msg == "clear" then

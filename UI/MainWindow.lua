@@ -115,19 +115,78 @@ local function setWatchIcon(texture)
     end
 end
 
-local function categoryItems()
-    local items = { { key = "all" }, { key = "mylevel" } }
-    for _, dungeon in ipairs(ns.Dungeons) do
-        items[#items + 1] = { key = dungeon.key, dungeon = dungeon }
+local SIZE_TABS = {
+    { key = "all", loc = "catAll",      color = { 0.90, 0.48, 0.56 } },
+    { key = "5",   loc = "sizeShort5",  secLoc = "secDungeon5", sizeNum = 5,  color = { 0.44, 0.86, 0.92 } },
+    { key = "10",  loc = "sizeShort10", secLoc = "secRaid10",   sizeNum = 10, color = { 0.48, 0.72, 1.00 } },
+    { key = "20",  loc = "sizeShort20", secLoc = "secRaid20",   sizeNum = 20, color = { 0.80, 0.56, 1.00 } },
+    { key = "40",  loc = "sizeShort40", secLoc = "secRaid40",   sizeNum = 40, color = { 1.00, 0.72, 0.28 } },
+}
+local SIZE_COLOR = {
+    [5]  = { 0.44, 0.86, 0.92 },
+    [10] = { 0.48, 0.72, 1.00 },
+    [20] = { 0.80, 0.56, 1.00 },
+    [40] = { 1.00, 0.72, 0.28 },
+}
+local SIZE_SECTIONS = {
+    { key = "5",  sizeNum = 5,  secLoc = "secDungeon5", shortLoc = "sizeShort5",  color = SIZE_COLOR[5] },
+    { key = "10", sizeNum = 10, secLoc = "secRaid10",   shortLoc = "sizeShort10", color = SIZE_COLOR[10] },
+    { key = "20", sizeNum = 20, secLoc = "secRaid20",   shortLoc = "sizeShort20", color = SIZE_COLOR[20] },
+    { key = "40", sizeNum = 40, secLoc = "secRaid40",   shortLoc = "sizeShort40", color = SIZE_COLOR[40] },
+}
+
+local function dungeonLevelBadge(dungeon)
+    if not dungeon then return "", nil end
+    if dungeon.raidSize then
+        local shortKey = "sizeShort" .. tostring(dungeon.raidSize)
+        return tostring(dungeon.min) .. " · " .. ns:L(shortKey), SIZE_COLOR[dungeon.raidSize]
     end
-    items[#items + 1] = { key = "quest" }
-    items[#items + 1] = { key = "other" }
+    return dungeon.min .. "-" .. dungeon.max, nil
+end
+
+local function categoryItems()
+    local sf = (ns.db and ns.db.sizeFilter) or "all"
+    local items = {}
+    if sf == "all" then
+        items[#items + 1] = { key = "all" }
+        items[#items + 1] = { key = "mylevel" }
+    end
+    for _, sec in ipairs(SIZE_SECTIONS) do
+        if sf == "all" or sf == sec.key then
+            local bucket = {}
+            for _, dungeon in ipairs(ns.Dungeons) do
+                if (dungeon.raidSize or 5) == sec.sizeNum then
+                    bucket[#bucket + 1] = dungeon
+                end
+            end
+            if #bucket > 0 then
+                items[#items + 1] = {
+                    header = true,
+                    key = "size:" .. sec.key,
+                    secLoc = sec.secLoc,
+                    color = sec.color,
+                    dungeonCount = #bucket,
+                }
+                for _, dungeon in ipairs(bucket) do
+                    items[#items + 1] = { key = dungeon.key, dungeon = dungeon }
+                end
+            end
+        end
+    end
+    if sf == "all" then
+        items[#items + 1] = { key = "quest" }
+        items[#items + 1] = { key = "other" }
+    end
     return items
 end
 
 local function categoryName(key)
     if key == "all" then return ns:L("catAll") end
     if key == "mylevel" then return ns:L("catMyLevel") end
+    if key == "size:5" then return ns:L("secDungeon5") end
+    if key == "size:10" then return ns:L("secRaid10") end
+    if key == "size:20" then return ns:L("secRaid20") end
+    if key == "size:40" then return ns:L("secRaid40") end
     return ns:GetDungeonName(key)
 end
 
@@ -192,6 +251,22 @@ end
 
 function browse.paintCategory(row)
     local selected = ns.db.selected == row.key
+    if row.isHeader then
+        local col = row.hdrColor or S().accent
+        if selected then
+            row.bg:SetColorTexture(col[1] * 0.24, col[2] * 0.24, col[3] * 0.24, 0.92)
+        elseif row.hover then
+            row.bg:SetColorTexture(0.15, 0.20, 0.26, 0.95)
+        else
+            row.bg:SetColorTexture(0.11, 0.15, 0.20, 0.90)
+        end
+        row.bar:SetWidth(3)
+        row.bar:SetColorTexture(col[1], col[2], col[3], 1)
+        row.bar:Show()
+        return
+    end
+    row.bar:SetWidth(2)
+    row.bar:SetColorTexture(rgba(S().accent))
     if selected then
         row.bg:SetColorTexture(rgba(S().bgAccent))
     elseif row.hover then
@@ -204,16 +279,35 @@ end
 
 local function updateCategoryRow(row, item)
     row.key = item.key
-    local dungeon = item.dungeon
-    local indent = (dungeon and dungeon.parent) and 18 or 8
+    row.isHeader = item.header == true
+    row.hdrColor = item.color
     local count = browse.counts and browse.counts[item.key] or 0
     row.count:SetText(count > 0 and tostring(count) or "")
-    row.count:SetTextColor(rgba(count > 0 and S().accent or S().disabled))
+    row.count:SetTextColor(rgba(count > 0 and (item.color or S().accent) or S().disabled))
+
+    if item.header then
+        row.star:Hide()
+        row.bis:Hide()
+        row.levels:Hide()
+        row.name:ClearAllPoints()
+        row.name:SetPoint("LEFT", row, "LEFT", 9, 0)
+        local rowWidth = row:GetWidth() or 0
+        if rowWidth < 50 then rowWidth = SIDEBAR_WIDTH - 14 end
+        local title = string.format("%s (%d)", ns:L(item.secLoc), item.dungeonCount or 0)
+        ns.FitText(row.name, title, math.max(50, rowWidth - 36), 11, 8)
+        local col = item.color or S().accent
+        row.name:SetTextColor(col[1], col[2], col[3], 1)
+        browse.paintCategory(row)
+        return
+    end
+
+    local dungeon = item.dungeon
+    local indent = (dungeon and dungeon.parent) and 18 or 8
     local watched = ns.db.watch[item.key] and true or false
     row.star:SetShown(watched)
 
     local fits = dungeon and ns:DungeonFitsLevel(item.key)
-    local levels = dungeon and (dungeon.min .. "-" .. dungeon.max) or ""
+    local levels, levelCol = dungeonLevelBadge(dungeon)
     local wish = dungeon and ns.GetDungeonWishlist and ns.GetDungeonWishlist(item.key) or nil
     local hasBis = (wish and #wish > 0) and true or false
     row.hasBis = hasBis
@@ -229,9 +323,15 @@ local function updateCategoryRow(row, item)
         row.bis:Hide()
         row.levels:SetText(levels)
         row.levels:ClearAllPoints()
-        row.levels:SetPoint("RIGHT", row, "RIGHT", -30, 0)
+        row.levels:SetPoint("RIGHT", row, "RIGHT", -24, 0)
         row.levels:Show()
-        if fits then row.levels:SetTextColor(rgba(S().accent)) else row.levels:SetTextColor(rgba(S().textMuted)) end
+        if levelCol then
+            row.levels:SetTextColor(levelCol[1], levelCol[2], levelCol[3], 1)
+        elseif fits then
+            row.levels:SetTextColor(rgba(S().accent))
+        else
+            row.levels:SetTextColor(rgba(S().textMuted))
+        end
     end
 
     row.name:ClearAllPoints()
@@ -240,13 +340,14 @@ local function updateCategoryRow(row, item)
     row.star:SetPoint("LEFT", row, "LEFT", indent - 2, 0)
     local rowWidth = row:GetWidth() or 0
     if rowWidth < 50 then rowWidth = SIDEBAR_WIDTH - 14 end
-    local rightReserve = hasBis and 60 or (levels ~= "" and 40 or 0)
-    local nameWidth = rowWidth - indent - (watched and 15 or 0) - 34 - rightReserve
+    local levelW = (levels ~= "" and (dungeon and dungeon.raidSize and 54 or 38)) or 0
+    local rightReserve = hasBis and 60 or levelW
+    local nameWidth = rowWidth - indent - (watched and 15 or 0) - 28 - rightReserve
     ns.FitText(row.name, categoryName(item.key), math.max(40, nameWidth), (dungeon and dungeon.parent) and 11 or 12, 8)
     if item.key == "all" or item.key == "mylevel" then
         row.name:SetTextColor(rgba(S().textBody))
     else
-        row.name:SetTextColor(rgba(count > 0 and S().textBody or S().textMuted))
+        row.name:SetTextColor(rgba((count > 0 or (dungeon and dungeon.raidSize)) and S().textBody or S().textMuted))
     end
     browse.paintCategory(row)
 end
@@ -600,6 +701,7 @@ end
 function browse.ResetFilters()
     local db = ns.db
     db.selected = "all"
+    db.sizeFilter = "all"
     db.showLFM = true
     db.showLFG = true
     db.hideBoost = false
@@ -609,6 +711,7 @@ function browse.ResetFilters()
     db.filterHealer = false
     db.filterDps = false
     if browse.search then browse.search:SetText("") end
+    if browse.categories then browse.categories.offset = 0 end
     if browse.list then browse.list.offset = 0 end
     ns.RefreshMainWindow()
 end
@@ -736,8 +839,28 @@ local function buildBrowse(parent)
     side:SetBackdropColor(S().bgInput[1], S().bgInput[2], S().bgInput[3], 0.7)
     side:SetBackdropBorderColor(rgba(S().border))
     if ns.Skin then ns.Skin.Card(side) end
+
+    browse.sizeTabs = {}
+    local tabGap = 2
+    local tabW = math.floor((SIDEBAR_WIDTH - 8 - tabGap * (#SIZE_TABS - 1)) / #SIZE_TABS)
+    for idx, tab in ipairs(SIZE_TABS) do
+        local tb = UIKit:CreateButton(side, tabW, 20, "", false, "GameFontHighlightSmall")
+        tb:SetPoint("TOPLEFT", side, "TOPLEFT", 4 + (idx - 1) * (tabW + tabGap), -4)
+        tb.sizeKey = tab.key
+        tb.sizeLoc = tab.loc
+        tb.activeColor = tab.color
+        tb:SetScript("OnClick", function()
+            ns.db.sizeFilter = tab.key
+            ns.db.selected = (tab.key == "all") and "all" or ("size:" .. tab.key)
+            if browse.categories then browse.categories.offset = 0 end
+            if browse.list then browse.list.offset = 0 end
+            ns.RefreshMainWindow()
+        end)
+        browse.sizeTabs[idx] = tb
+    end
+
     browse.categories = UIKit:CreateScrollList(side, 22, 0, 3, createCategoryRow, updateCategoryRow)
-    browse.categories:SetPoint("TOPLEFT", 4, -4)
+    browse.categories:SetPoint("TOPLEFT", 4, -27)
     browse.categories:SetPoint("BOTTOMRIGHT", -2, 4)
 
     local left = 12 + SIDEBAR_WIDTH + 10
@@ -866,6 +989,11 @@ function browse.Refresh()
     local db = ns.db
     local totalWidth = WIDTH - browse.leftOffset - 12
     browse.counts = ns.CountByCategory()
+    local activeSize = db.sizeFilter or "all"
+    for _, tb in ipairs(browse.sizeTabs or {}) do
+        tb:SetLabel(ns:L(tb.sizeLoc))
+        tb:SetActive(activeSize == tb.sizeKey)
+    end
     browse.categories:SetData(categoryItems(), true)
     for key, fs in pairs(browse.header) do fs:SetText(ns:L(key)) end
 
@@ -1144,13 +1272,30 @@ end
 
 local function dungeonMenuItems()
     local items = {}
-    for _, dungeon in ipairs(ns.Dungeons) do
-        items[#items + 1] = {
-            value = dungeon.key,
-            text = function() return ns:GetDungeonName(dungeon.key) end,
-            sub = dungeon.min .. "-" .. dungeon.max,
-            color = ns:DungeonFitsLevel(dungeon.key) and S().accent or nil,
-        }
+    for _, sec in ipairs(SIZE_SECTIONS) do
+        local bucket = {}
+        for _, dungeon in ipairs(ns.Dungeons) do
+            if (dungeon.raidSize or 5) == sec.sizeNum then
+                bucket[#bucket + 1] = dungeon
+            end
+        end
+        if #bucket > 0 then
+            items[#items + 1] = {
+                header = true,
+                text = function() return string.format("%s (%d)", ns:L(sec.secLoc), #bucket) end,
+                color = sec.color,
+            }
+            for _, dungeon in ipairs(bucket) do
+                local subText, subCol = dungeonLevelBadge(dungeon)
+                items[#items + 1] = {
+                    value = dungeon.key,
+                    text = function() return ns:GetDungeonName(dungeon.key) end,
+                    sub = subText,
+                    subColor = subCol,
+                    color = ns:DungeonFitsLevel(dungeon.key) and S().accent or nil,
+                }
+            end
+        end
     end
     items[#items + 1] = { value = "quest", text = function() return ns:L("catQuest") end }
     items[#items + 1] = { value = "other", text = function() return ns:L("noDungeon") end }
@@ -1635,7 +1780,7 @@ local function buildWindow()
     end
     window:SetFrameStrata("HIGH")
     window:SetToplevel(true)
-    window:SetClampedToScreen(true)
+    window:SetClampedToScreen(false)
     window:SetMovable(true)
     window:EnableMouse(true)
     UIKit:ApplyBackdrop(window, 1, 1)
@@ -1695,6 +1840,17 @@ local function buildWindow()
     layerBox:SetPoint("TOPLEFT", 0, 0)
     layerBox:SetPoint("TOPRIGHT", 0, 0)
     layerBox:SetHeight(74)
+    layerBox:EnableMouse(true)
+    layerBox:SetScript("OnEnter", function(self)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText(ns:L("tabLayer"), 1, 0.92, 0.65, 1, true)
+        GameTooltip:AddLine(ns:L("tipLayerStatus"), 0.90, 0.94, 0.98, true)
+        GameTooltip:Show()
+    end)
+    layerBox:SetScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
     UIKit:ApplyBackdrop(layerBox, 1, 1)
     layerBox:SetBackdropColor(rgba(S().bgSecondary))
     layerBox:SetBackdropBorderColor(rgba(S().border))
@@ -1835,17 +1991,26 @@ local function buildWindow()
 
     lp.Refresh = function()
         if ns.PingLayerPeers then ns.PingLayerPeers(false) end
-        local lid, cd
-        if ns.CurrentLayerInfo then lid, cd = ns.CurrentLayerInfo() end
-        cd = cd or 0
+        local lid, capWait, _, zoneUsed, zoneCap, evictLeft
+        if ns.CurrentLayerInfo then
+            lid, capWait, _, zoneUsed, zoneCap, evictLeft = ns.CurrentLayerInfo()
+        end
+        capWait = capWait or 0
+        zoneUsed = zoneUsed or 0
+        zoneCap = zoneCap or 10
+        evictLeft = evictLeft or 0
         local st = ns.GetLayerSwapStatus and ns.GetLayerSwapStatus() or {}
+        local zoneSuffix = string.format(ns:L("layerZoneCountSuffix"), zoneUsed, zoneCap)
         local peerSuffix = string.format(ns:L("layerPeerSuffix"), st.otherPeers or 0)
-        local infoStr = (lid and string.format(ns:L("layerInfoId"), tostring(lid)) or ns:L("layerInfoUnknown")) .. peerSuffix
+        local infoStr = (lid and string.format(ns:L("layerInfoId"), tostring(lid)) or ns:L("layerInfoUnknown"))
+            .. zoneSuffix .. peerSuffix
         lp.layerInfo:SetText(infoStr)
         if st.active and st.statusText then
             lp.layerHint:SetText(st.statusText)
-        elseif cd > 0 then
-            lp.layerHint:SetText(string.format(ns:L("layerHintCooldown"), cd))
+        elseif evictLeft > 0 then
+            lp.layerHint:SetText(string.format(ns:L("layerHintEvict"), evictLeft))
+        elseif capWait > 0 then
+            lp.layerHint:SetText(string.format(ns:L("layerHintZoneCap"), capWait))
         elseif not st.connected then
             lp.layerHint:SetText(ns:L("layerHintNoChan"))
         else
@@ -1869,13 +2034,26 @@ local function buildWindow()
             hostStateText = ns:L("hostPauseCombat")
         elseif hostReason == "taxi" then
             hostStateText = ns:L("hostPauseTaxi")
+        elseif hostReason == "camp" then
+            hostStateText = ns:L("hostPauseCamp")
+        elseif hostReason == "evict" then
+            hostStateText = ns:L("hostPauseEvict")
         elseif hostReason == "lfg" then
             hostStateText = ns:L("hostPauseLfg")
+        elseif hostReason == "trade" then
+            hostStateText = ns:L("hostPauseTrade")
+        elseif hostReason == "dead" then
+            hostStateText = ns:L("hostPauseDead")
+        elseif hostReason == "afk" then
+            hostStateText = ns:L("hostPauseAfk")
+        elseif hostReason == "ratecap" then
+            hostStateText = ns:L("hostPauseRate")
         else
             hostStateText = ns:L("hostPauseStandby")
         end
         lp.autoInvBtn:SetLabel(string.format(ns:L("layerAutoHost"), hostStateText))
         lp.autoInvBtn:SetActive(hostOn and hostReady)
+        lp._cdActive = (evictLeft > 0 or capWait > 0) and not st.active
 
         local list = ns.ListPlayerNotes and ns.ListPlayerNotes("") or {}
         lp.noteTitle:SetText(string.format(ns:L("noteTitle"), #list))
@@ -1888,6 +2066,25 @@ local function buildWindow()
         lp.noteEmpty:SetText(ns:L("noteEmpty"))
         lp.noteEmpty:SetShown(#list == 0)
     end
+    lp._cdTick = 0
+    lp:SetScript("OnUpdate", function(self, elapsed)
+        if not self._cdActive then return end
+        self._cdTick = (self._cdTick or 0) + (elapsed or 0)
+        if self._cdTick < 1.0 then return end
+        self._cdTick = 0
+        local _, capWait, _, _, _, evictLeft
+        if ns.CurrentLayerInfo then _, capWait, _, _, _, evictLeft = ns.CurrentLayerInfo() end
+        capWait = capWait or 0
+        evictLeft = evictLeft or 0
+        if evictLeft > 0 then
+            self.layerHint:SetText(string.format(ns:L("layerHintEvict"), evictLeft))
+        elseif capWait > 0 then
+            self.layerHint:SetText(string.format(ns:L("layerHintZoneCap"), capWait))
+        else
+            self._cdActive = false
+            self.Refresh()
+        end
+    end)
 
     window.footer = window:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     window.footer:SetPoint("BOTTOMLEFT", 16, 12)

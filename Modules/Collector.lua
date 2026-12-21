@@ -382,6 +382,14 @@ local function postInCategory(post, category)
         end
         return false
     end
+    local sizeWant = type(category) == "string" and tonumber(category:match("^size:(%d+)$"))
+    if sizeWant then
+        for _, key in ipairs(post.keys) do
+            local dungeon = ns.DungeonByKey[key]
+            if dungeon and (dungeon.raidSize or 5) == sizeWant then return true end
+        end
+        return false
+    end
     for _, key in ipairs(post.keys) do
         if key == category then return true end
         local dungeon = ns.DungeonByKey[key]
@@ -474,7 +482,8 @@ function ns.GetFilteredPosts(category, search)
 end
 
 function ns.CountByCategory()
-    local counts = { all = 0, mylevel = 0, raid = 0, custom = 0, lfm = 0, lfg = 0 }
+    local counts = { all = 0, mylevel = 0, raid = 0, custom = 0, lfm = 0, lfg = 0,
+        ["size:5"] = 0, ["size:10"] = 0, ["size:20"] = 0, ["size:40"] = 0 }
     for _, post in ipairs(frozen or ns.Posts) do
         if ns.PostVisible(post) then
             counts.all = counts.all + 1
@@ -483,7 +492,7 @@ function ns.CountByCategory()
             else
                 counts.lfm = counts.lfm + 1
             end
-            local fits, isRaid, isCustom, counted = false, false, false, {}
+            local fits, isRaid, isCustom, counted, sizeSeen = false, false, false, {}, {}
             for _, key in ipairs(post.keys) do
                 if not counted[key] then
                     counted[key] = true
@@ -494,7 +503,15 @@ function ns.CountByCategory()
                     counted[dungeon.parent] = true
                     counts[dungeon.parent] = (counts[dungeon.parent] or 0) + 1
                 end
-                if dungeon and dungeon.raidSize ~= nil then isRaid = true end
+                if dungeon then
+                    local sz = dungeon.raidSize or 5
+                    local sKey = "size:" .. sz
+                    if not sizeSeen[sKey] then
+                        sizeSeen[sKey] = true
+                        counts[sKey] = (counts[sKey] or 0) + 1
+                    end
+                    if dungeon.raidSize ~= nil then isRaid = true end
+                end
                 if CUSTOM_DUNGEONS[key] then isCustom = true end
                 if ns:DungeonFitsLevel(key) then fits = true end
             end
