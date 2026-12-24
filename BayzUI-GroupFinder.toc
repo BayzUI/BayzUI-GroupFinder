@@ -1,4 +1,4 @@
-## Interface: 16001
+## Interface: 16001, 16002
 ## Title: BayzUI - Group Finder
 ## Title-enUS: BayzUI - Group Finder
 ## Title-koKR: BayzUI - Group Finder

@@ -1,7 +1,7 @@
 local _, ns = ...
 local type, pairs, ipairs, tonumber, tostring, pcall, rawget, select =
     type, pairs, ipairs, tonumber, tostring, pcall, rawget, select
-local format, sort, min = string.format, table.sort, math.min
+local format, sort, min, concat = string.format, table.sort, math.min, table.concat
 
 local CompanionLog = {}
 ns.CompanionLog = CompanionLog
@@ -204,23 +204,74 @@ function CompanionLog.RecordInstanceMembers(instName)
     return added
 end
 
+local MAX_REUNION_SINGLE = 3
+local MAX_REUNION_WARN_SINGLE = 2
+local MAX_REUNION_BATCH_NAMES = 3
+
+local function reunionPriority(tag)
+    if tag == "warn" then return 1 end
+    if tag == "good" then return 2 end
+    return 3
+end
+
 function CompanionLog.CheckReunion()
     if not isEnabled() then return 0 end
     local db = store()
     if not db then return 0 end
-    local alerts = 0
+    local found = {}
     for _, m in ipairs(currentRoster()) do
         if not sessionReunited[m.key] and (not activeRun or not activeRun.seen[m.key]) then
             local rec = db[m.key]
             if type(rec) == "table" and ((tonumber(rec.runs) or 0) > 0 or rec.tag) then
                 sessionReunited[m.key] = true
-                alerts = alerts + 1
                 local sum = CompanionLog.GetSummary(m.name)
-                if sum and type(ns.Print) == "function" then
-                    ns.Print(format(textL("compReunionFmt", "Reunited with %s: %s"), m.name, sum))
+                if sum then
+                    found[#found + 1] = {
+                        name = m.name,
+                        sum = sum,
+                        tag = rec.tag,
+                        runs = tonumber(rec.runs) or 0,
+                    }
                 end
             end
         end
+    end
+    local alerts = #found
+    if alerts == 0 or type(ns.Print) ~= "function" then return alerts end
+    if alerts <= MAX_REUNION_SINGLE then
+        for i = 1, alerts do
+            local item = found[i]
+            ns.Print(format(textL("compReunionFmt", "Reunited with %s — %s"), item.name, item.sum))
+        end
+        return alerts
+    end
+    sort(found, function(a, b)
+        local pa, pb = reunionPriority(a.tag), reunionPriority(b.tag)
+        if pa ~= pb then return pa < pb end
+        if a.runs ~= b.runs then return a.runs > b.runs end
+        return a.name < b.name
+    end)
+    local warnPrinted, rest = 0, {}
+    for i = 1, alerts do
+        local item = found[i]
+        if item.tag == "warn" and warnPrinted < MAX_REUNION_WARN_SINGLE then
+            warnPrinted = warnPrinted + 1
+            ns.Print(format(textL("compReunionFmt", "Reunited with %s — %s"), item.name, item.sum))
+        else
+            rest[#rest + 1] = item
+        end
+    end
+    if #rest > 0 then
+        local names = {}
+        local shown = min(#rest, MAX_REUNION_BATCH_NAMES)
+        for i = 1, shown do
+            names[i] = rest[i].name
+        end
+        local listText = concat(names, ", ")
+        if #rest > shown then
+            listText = format(textL("compReunionMoreFmt", "%s +%d more"), listText, #rest - shown)
+        end
+        ns.Print(format(textL("compReunionBatchFmt", "Reunited (%d): %s"), #rest, listText))
     end
     return alerts
 end

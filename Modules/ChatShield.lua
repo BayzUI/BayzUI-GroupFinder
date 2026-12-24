@@ -74,6 +74,46 @@ local function displaySender(author)
     return base
 end
 
+local function gameFlag(name)
+    local api = rawget(_G, "C_CVar")
+    local get = type(api) == "table" and api.GetCVarBool
+    if type(get) ~= "function" then return false end
+    local ok, on = pcall(get, name)
+    if not ok or (issecretvalue and issecretvalue(on)) then return false end
+    return on == true
+end
+
+local function gameMasks(name)
+    return gameFlag("streamerMode") and gameFlag("streamerNameMasking") and gameFlag(name)
+end
+
+local function maskedName(raw)
+    local api = rawget(_G, "C_NameUtil")
+    local fn = type(api) == "table" and api.GetMaskedNameNumber
+    if type(fn) == "function" then
+        local ok, number = pcall(fn, raw)
+        if ok and not (issecretvalue and issecretvalue(number)) and type(number) == "number" then
+            return format("%d", number)
+        end
+    end
+    return "*****"
+end
+
+function ChatShield.ShownName(item)
+    if item.isBnet and (gameMasks("battleTagNameMasking") or gameMasks("realIDNameMasking")) then
+        return maskedName(item.raw)
+    end
+    return item.display or item.raw or ""
+end
+
+function ChatShield.ShownMessage(item)
+    local text = item.lastMsg or ""
+    if gameMasks("whisperMessageMasking") then
+        return (text:gsub("[%z\1-\127\194-\244][\128-\191]*", "*"))
+    end
+    return text
+end
+
 local function isSelfAuthor(author)
     local clean = shortSender(author)
     if clean == "" then return false end
@@ -272,7 +312,7 @@ local function ensureInboxUI()
         for i = 1, shown do
             local it = list[i]
             local prefix = it.unread and "• " or ""
-            GameTooltip:AddLine(prefix .. (it.display or it.raw) .. ": " .. (it.lastMsg or ""),
+            GameTooltip:AddLine(prefix .. ChatShield.ShownName(it) .. ": " .. ChatShield.ShownMessage(it),
                 it.unread and 0.96 or 0.70, it.unread and 0.90 or 0.74, it.unread and 1.0 or 0.80, true)
         end
         GameTooltip:AddLine(" ")
@@ -361,7 +401,7 @@ function ChatShield.ShowInboxPanel()
         if item then
             local tag = item.isRequest and (textL("whisperReqTag", "[LFG] ") or "[LFG] ") or ""
             local prefix = item.unread and "• " or ""
-            row.text:SetText(prefix .. tag .. (item.display or item.raw) .. ": " .. (item.lastMsg or ""))
+            row.text:SetText(prefix .. tag .. ChatShield.ShownName(item) .. ": " .. ChatShield.ShownMessage(item))
             row.text:SetTextColor(item.unread and 0.96 or 0.68, item.unread and 0.88 or 0.72, item.unread and 1.0 or 0.78)
             row:SetScript("OnClick", function()
                 item.unread = false
@@ -376,9 +416,9 @@ function ChatShield.ShowInboxPanel()
             row:SetScript("OnEnter", function(self)
                 if not GameTooltip then return end
                 GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-                GameTooltip:SetText(item.display or item.raw or "", 0.88, 0.64, 1.0)
+                GameTooltip:SetText(ChatShield.ShownName(item), 0.88, 0.64, 1.0)
                 if item.lastMsg and item.lastMsg ~= "" then
-                    GameTooltip:AddLine(item.lastMsg, 0.94, 0.96, 0.98, true)
+                    GameTooltip:AddLine(ChatShield.ShownMessage(item), 0.94, 0.96, 0.98, true)
                 end
                 GameTooltip:AddLine(textL("whisperRowTip", "Click: Reply by whisper"), 1.0, 0.84, 0.30)
                 GameTooltip:Show()
@@ -455,7 +495,12 @@ ChatShield.InstallHooks()
 local evFrame = type(CreateFrame) == "function" and CreateFrame("Frame") or nil
 if evFrame then
     for _, ev in ipairs(WHISPER_EVENTS) do pcall(evFrame.RegisterEvent, evFrame, ev) end
+    pcall(evFrame.RegisterEvent, evFrame, "CVAR_UPDATE")
     evFrame:SetScript("OnEvent", function(_, ev, msg, author)
+        if ev == "CVAR_UPDATE" then
+            if inboxPanel and inboxPanel:IsShown() then ChatShield.ShowInboxPanel() end
+            return
+        end
         if ChatShield.ClassifySpam(ev, msg, author) then return end
         ChatShield.RecordWhisper(author, msg, ev == "CHAT_MSG_BN_WHISPER")
     end)
