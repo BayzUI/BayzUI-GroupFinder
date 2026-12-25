@@ -877,12 +877,8 @@ local function buildBrowse(parent)
     browse.kpiFilter.tooltip = function()
         return activeFilterCount() > 0 and ns:L("kpiFilterClearTip") or ns:L("kpiNoFilter")
     end
-    browse.kpiLayer = createKpiPill(panel, 128, 22, true)
-    browse.kpiLayer:SetPoint("LEFT", browse.kpiFilter, "RIGHT", 4, 0)
-    browse.kpiLayer:SetScript("OnClick", function() setTab("layer") end)
-    browse.kpiLayer.tooltip = function() return ns:L("kpiLayerTip") end
     browse.kpiChan = createKpiPill(panel, 102, 22, true)
-    browse.kpiChan:SetPoint("LEFT", browse.kpiLayer, "RIGHT", 4, 0)
+    browse.kpiChan:SetPoint("LEFT", browse.kpiFilter, "RIGHT", 4, 0)
     browse.kpiChan:SetScript("OnClick", function()
         if ns.GetJoinedLFGChannel() then return end
         ns.JoinLFGChannelNow()
@@ -1076,13 +1072,6 @@ function browse.Refresh()
     browse.kpiFilter:SetActive(fCount > 0)
     browse.kpiFilter:SetEnabledState(fCount > 0)
 
-    local lid = ns.CurrentLayerInfo and ns.CurrentLayerInfo() or nil
-    local lst = ns.GetLayerSwapStatus and ns.GetLayerSwapStatus() or {}
-    local peerN = lst.otherPeers or 0
-    browse.kpiLayer:SetLabel(lid
-        and string.format(ns:L("kpiLayer"), lid, peerN)
-        or string.format(ns:L("kpiLayerOff"), peerN))
-    browse.kpiLayer:SetActive(lid ~= nil)
 
     local lfgChan = ns.GetJoinedLFGChannel()
     browse.kpiChan:SetLabel(lfgChan and string.format(ns:L("kpiChanIn"), lfgChan.id) or ns:L("kpiChanOut"))
@@ -1808,9 +1797,9 @@ local function buildWindow()
     window.composeTab = UIKit:CreateButton(window, 126, 26, "")
     window.composeTab:SetPoint("LEFT", window.browseTab, "RIGHT", 6, 0)
     window.composeTab:SetScript("OnClick", function() setTab("compose") end)
-    window.layerTab = UIKit:CreateButton(window, 126, 26, "")
-    window.layerTab:SetPoint("LEFT", window.composeTab, "RIGHT", 6, 0)
-    window.layerTab:SetScript("OnClick", function() setTab("layer") end)
+    window.notesTab = UIKit:CreateButton(window, 126, 26, "")
+    window.notesTab:SetPoint("LEFT", window.composeTab, "RIGHT", 6, 0)
+    window.notesTab:SetScript("OnClick", function() setTab("notes") end)
 
     window.lfgBtn = UIKit:CreateButton(window, 170, 26, "", true, "GameFontHighlightSmall")
     window.lfgBtn:SetPoint("TOPRIGHT", -12, -66)
@@ -1834,58 +1823,10 @@ local function buildWindow()
     lp:SetPoint("TOPLEFT", 12, -100)
     lp:SetPoint("BOTTOMRIGHT", -12, 36)
     lp:Hide()
-    window.layerPanel = lp
-
-    local layerBox = CreateFrame("Frame", nil, lp, "BackdropTemplate")
-    layerBox:SetPoint("TOPLEFT", 0, 0)
-    layerBox:SetPoint("TOPRIGHT", 0, 0)
-    layerBox:SetHeight(74)
-    layerBox:EnableMouse(true)
-    layerBox:SetScript("OnEnter", function(self)
-        if not GameTooltip then return end
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText(ns:L("tabLayer"), 1, 0.92, 0.65, 1, true)
-        GameTooltip:AddLine(ns:L("tipLayerStatus"), 0.90, 0.94, 0.98, true)
-        GameTooltip:Show()
-    end)
-    layerBox:SetScript("OnLeave", function()
-        if GameTooltip then GameTooltip:Hide() end
-    end)
-    UIKit:ApplyBackdrop(layerBox, 1, 1)
-    layerBox:SetBackdropColor(rgba(S().bgSecondary))
-    layerBox:SetBackdropBorderColor(rgba(S().border))
-
-    lp.swapBtn = UIKit:CreateButton(layerBox, 186, 26, "", true, "GameFontHighlightSmall")
-    lp.swapBtn:SetPoint("TOPRIGHT", -10, -10)
-    lp.swapBtn:SetScript("OnClick", function() if ns.RequestLayerSwap then ns.RequestLayerSwap() end end)
-    lp.swapBtn.tooltip = function() return ns:L("tipLayerSwap") end
-
-    lp.autoInvBtn = UIKit:CreateButton(layerBox, 186, 22, "", false, "GameFontHighlightSmall")
-    lp.autoInvBtn:SetPoint("BOTTOMRIGHT", -10, 8)
-    lp.autoInvBtn:SetScript("OnClick", function()
-        ns.db.layerAutoHost = not (ns.db.layerAutoHost ~= false)
-        ns.RefreshMainWindow()
-    end)
-    lp.autoInvBtn.tooltip = function() return ns:L("tipLayerAutoHost") end
-
-    lp.layerInfo = layerBox:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    lp.layerInfo:SetPoint("TOPLEFT", 12, -11)
-    lp.layerInfo:SetPoint("RIGHT", lp.swapBtn, "LEFT", -12, 0)
-    lp.layerInfo:SetJustifyH("LEFT")
-    lp.layerInfo:SetWordWrap(false)
-    lp.layerInfo:SetTextColor(rgba(S().accent))
-
-    lp.layerHint = layerBox:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    lp.layerHint:SetPoint("TOPLEFT", 12, -33)
-    lp.layerHint:SetPoint("RIGHT", lp.autoInvBtn, "LEFT", -12, 0)
-    lp.layerHint:SetPoint("BOTTOM", layerBox, "BOTTOM", 0, 8)
-    lp.layerHint:SetJustifyH("LEFT")
-    lp.layerHint:SetJustifyV("TOP")
-    lp.layerHint:SetWordWrap(true)
-    lp.layerHint:SetTextColor(rgba(S().textMuted))
+    window.notesPanel = lp
 
     local noteBox = CreateFrame("Frame", nil, lp, "BackdropTemplate")
-    noteBox:SetPoint("TOPLEFT", layerBox, "BOTTOMLEFT", 0, -8)
+    noteBox:SetPoint("TOPLEFT", 0, 0)
     noteBox:SetPoint("BOTTOMRIGHT", 0, 0)
     UIKit:ApplyBackdrop(noteBox, 1, 1)
     noteBox:SetBackdropColor(rgba(S().bgSecondary))
@@ -1990,71 +1931,6 @@ local function buildWindow()
     lp.noteEmpty:SetTextColor(rgba(S().textMuted))
 
     lp.Refresh = function()
-        if ns.PingLayerPeers then ns.PingLayerPeers(false) end
-        local lid, capWait, _, zoneUsed, zoneCap, evictLeft
-        if ns.CurrentLayerInfo then
-            lid, capWait, _, zoneUsed, zoneCap, evictLeft = ns.CurrentLayerInfo()
-        end
-        capWait = capWait or 0
-        zoneUsed = zoneUsed or 0
-        zoneCap = zoneCap or 10
-        evictLeft = evictLeft or 0
-        local st = ns.GetLayerSwapStatus and ns.GetLayerSwapStatus() or {}
-        local zoneSuffix = string.format(ns:L("layerZoneCountSuffix"), zoneUsed, zoneCap)
-        local peerSuffix = string.format(ns:L("layerPeerSuffix"), st.otherPeers or 0)
-        local infoStr = (lid and string.format(ns:L("layerInfoId"), tostring(lid)) or ns:L("layerInfoUnknown"))
-            .. zoneSuffix .. peerSuffix
-        lp.layerInfo:SetText(infoStr)
-        if st.active and st.statusText then
-            lp.layerHint:SetText(st.statusText)
-        elseif evictLeft > 0 then
-            lp.layerHint:SetText(string.format(ns:L("layerHintEvict"), evictLeft))
-        elseif capWait > 0 then
-            lp.layerHint:SetText(string.format(ns:L("layerHintZoneCap"), capWait))
-        elseif not st.connected then
-            lp.layerHint:SetText(ns:L("layerHintNoChan"))
-        else
-            lp.layerHint:SetText(ns:L("layerHintReady"))
-        end
-        lp.swapBtn:SetLabel(st.active and ns:L("layerSwapCancel") or ns:L("layerSwapAuto"))
-        local hostOn, hostReady, hostReason = (ns.db.layerAutoHost ~= false), true, nil
-        if ns.GetLayerHostStatus then
-            hostOn, hostReady, hostReason = ns.GetLayerHostStatus()
-        end
-        local hostStateText
-        if not hostOn then
-            hostStateText = ns:L("stateOff")
-        elseif hostReady then
-            hostStateText = ns:L("stateOn")
-        elseif hostReason == "group" then
-            hostStateText = ns:L("hostPauseGroup")
-        elseif hostReason == "instance" then
-            hostStateText = ns:L("hostPauseInstance")
-        elseif hostReason == "combat" then
-            hostStateText = ns:L("hostPauseCombat")
-        elseif hostReason == "taxi" then
-            hostStateText = ns:L("hostPauseTaxi")
-        elseif hostReason == "camp" then
-            hostStateText = ns:L("hostPauseCamp")
-        elseif hostReason == "evict" then
-            hostStateText = ns:L("hostPauseEvict")
-        elseif hostReason == "lfg" then
-            hostStateText = ns:L("hostPauseLfg")
-        elseif hostReason == "trade" then
-            hostStateText = ns:L("hostPauseTrade")
-        elseif hostReason == "dead" then
-            hostStateText = ns:L("hostPauseDead")
-        elseif hostReason == "afk" then
-            hostStateText = ns:L("hostPauseAfk")
-        elseif hostReason == "ratecap" then
-            hostStateText = ns:L("hostPauseRate")
-        else
-            hostStateText = ns:L("hostPauseStandby")
-        end
-        lp.autoInvBtn:SetLabel(string.format(ns:L("layerAutoHost"), hostStateText))
-        lp.autoInvBtn:SetActive(hostOn and hostReady)
-        lp._cdActive = (evictLeft > 0 or capWait > 0) and not st.active
-
         local list = ns.ListPlayerNotes and ns.ListPlayerNotes("") or {}
         lp.noteTitle:SetText(string.format(ns:L("noteTitle"), #list))
         lp.noteSub:SetText(ns:L("noteTitleTip"))
@@ -2066,26 +1942,6 @@ local function buildWindow()
         lp.noteEmpty:SetText(ns:L("noteEmpty"))
         lp.noteEmpty:SetShown(#list == 0)
     end
-    lp._cdTick = 0
-    lp:SetScript("OnUpdate", function(self, elapsed)
-        if not self._cdActive then return end
-        self._cdTick = (self._cdTick or 0) + (elapsed or 0)
-        if self._cdTick < 1.0 then return end
-        self._cdTick = 0
-        local _, capWait, _, _, _, evictLeft
-        if ns.CurrentLayerInfo then _, capWait, _, _, _, evictLeft = ns.CurrentLayerInfo() end
-        capWait = capWait or 0
-        evictLeft = evictLeft or 0
-        if evictLeft > 0 then
-            self.layerHint:SetText(string.format(ns:L("layerHintEvict"), evictLeft))
-        elseif capWait > 0 then
-            self.layerHint:SetText(string.format(ns:L("layerHintZoneCap"), capWait))
-        else
-            self._cdActive = false
-            self.Refresh()
-        end
-    end)
-
     window.footer = window:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     window.footer:SetPoint("BOTTOMLEFT", 16, 12)
     window.footer:SetTextColor(rgba(S().textMuted))
@@ -2135,8 +1991,8 @@ function ns.RefreshMainWindow()
     if not window or not window:IsShown() then return end
     local db = ns.db
     local isCompose = db.tab == "compose"
-    local isLayer = db.tab == "layer"
-    local isBrowse = not isCompose and not isLayer
+    local isNotes = db.tab == "notes"
+    local isBrowse = not isCompose and not isNotes
 
     local total = #ns.Posts
     window.subtitle:SetText(string.format(ns:L("subtitle"), total))
@@ -2145,9 +2001,9 @@ function ns.RefreshMainWindow()
     window.browseTab:SetActive(isBrowse)
     window.composeTab:SetLabel(ns:L("tabCompose"))
     window.composeTab:SetActive(isCompose)
-    if window.layerTab then
-        window.layerTab:SetLabel(ns:L("tabLayer"))
-        window.layerTab:SetActive(isLayer)
+    if window.notesTab then
+        window.notesTab:SetLabel(ns:L("tabNotes"))
+        window.notesTab:SetActive(isNotes)
     end
     local lfg = ns.GetJoinedLFGChannel()
     window.lfgBtn:SetLabel(lfg and string.format(ns:L("lfgInBtn"), lfg.id) or ns:L("lfgJoinBtn"))
@@ -2156,7 +2012,7 @@ function ns.RefreshMainWindow()
 
     browse.panel:SetShown(isBrowse)
     compose.panel:SetShown(isCompose)
-    if window.layerPanel then window.layerPanel:SetShown(isLayer) end
+    if window.notesPanel then window.notesPanel:SetShown(isNotes) end
     local new = ns.BrowsePausedCount(db.selected, browse.search:GetText())
     window.pause:SetShown(isBrowse)
     window.restore:SetShown(isBrowse)
@@ -2178,8 +2034,8 @@ function ns.RefreshMainWindow()
     if isCompose then
         compose.Refresh()
         regenerate((compose.messageEdit:GetText() or "") == "")
-    elseif isLayer then
-        if window.layerPanel and window.layerPanel.Refresh then window.layerPanel.Refresh() end
+    elseif isNotes then
+        if window.notesPanel and window.notesPanel.Refresh then window.notesPanel.Refresh() end
     else
         browse.Refresh()
     end

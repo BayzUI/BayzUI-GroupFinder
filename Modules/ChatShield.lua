@@ -20,7 +20,6 @@ local RMT_PATTERNS = {
 local GROUP_REQ_WORDS = {
     "inv", "invite", "lfg", "dps", "tank", "heal", "healer", "초대", "신청", "파티", "탱", "힐", "딜", "지원",
 }
-local LAYER_BOT_WORDS = { inv = true, invite = true, layer = true, ["위상"] = true, ["레이어"] = true }
 
 local recentPublic, recentCount = {}, 0
 local threads = {}
@@ -175,16 +174,9 @@ function ChatShield.ClassifySpam(event, msg, author)
         end
     end
 
-    -- 3) Automated layer-hop whisper spam when auto-host is disabled
-    if event == "CHAT_MSG_WHISPER" then
-        local trimmed = low:gsub("^%s+", ""):gsub("%s+$", "")
-        if LAYER_BOT_WORDS[trimmed] and ns.db and ns.db.layerAutoHost == false then
-            return true, "layerbot"
-        end
-        return false, nil
-    end
+    if event == "CHAT_MSG_WHISPER" then return false, nil end
 
-    -- 4) Public channel/yell/say identical-line flood deduplication (within 90s)
+    -- 3) Public channel/yell/say identical-line flood deduplication (within 90s)
     local norm = low:gsub("%s+", " "):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
     local key = shortSender(sender):lower() .. "\31" .. norm
     local now = nowSec()

@@ -80,13 +80,9 @@ local function ensureWindow()
                                     local counts = ns.CountByCategory and ns.CountByCategory() or {}
                                     local lfg = ns.GetJoinedLFGChannel and ns.GetJoinedLFGChannel()
                                     local lfgTxt = lfg and format(ns:L("kpiChanIn"), lfg.id) or ns:L("kpiChanOut")
-                                    local lid = ns.CurrentLayerInfo and ns.CurrentLayerInfo() or nil
-                                    local lst = ns.GetLayerSwapStatus and ns.GetLayerSwapStatus() or {}
-                                    local layerTxt = lid and format(ns:L("kpiLayer"), lid, lst.otherPeers or 0)
-                                        or format(ns:L("kpiLayerOff"), lst.otherPeers or 0)
                                     local notes = ns.ListPlayerNotes and #ns.ListPlayerNotes("") or 0
                                     return format(ns:L("optStatusSummary"), #(ns.Posts or {}), counts.mylevel or 0,
-                                        lfgTxt, layerTxt, blockedCount(), notes)
+                                        lfgTxt, blockedCount(), notes)
                                 end },
                             { kind = "choice", key = "language", list = true,
                                 text = function() return ns:L("language") end,
@@ -162,8 +158,6 @@ local function ensureWindow()
                             toggleRow("partyGps", "optPartyGps", function()
                                 if ns.PartyGPS then ns.PartyGPS.RefreshUI() end
                             end),
-                            toggleRow("layerGuildOnly", "optLayerGuildOnly"),
-                            toggleRow("layerAutoLeave", "optLayerAutoLeave"),
                         },
                     },
                     {
@@ -245,8 +239,6 @@ SlashCmdList.BAYZUIGROUPFINDER = function(msg)
         ns.ShowDonatePopup()
     elseif msg == "post" or msg == "모집" then
         ns.ToggleMainWindow("compose")
-    elseif msg == "layer" or msg == "swap" or msg == "위상" then
-        if ns.RequestLayerSwap then ns.RequestLayerSwap() end
     elseif msg == "channels" or msg == "채널" then
         ns.PrintChannels()
     elseif msg == "clear" then

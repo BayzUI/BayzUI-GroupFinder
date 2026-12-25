@@ -9,10 +9,6 @@ Collects group posts from chat by dungeon and helps you write and send your own.
 
 ![모집 글 쓰기](https://raw.githubusercontent.com/BayzUI/BayzUI-GroupFinder/main/docs/images/ui_ko.png)
 
-![파티 찾기 & 채팅 없는 무음 위상 이동 데모](docs/images/demo_lfg.gif)
-
-![채팅 없는 무음 위상 이동 · 플레이어 메모 탭](docs/images/layer_ko.png)
-
 ![설정창](https://raw.githubusercontent.com/BayzUI/BayzUI-GroupFinder/main/docs/images/settings_ko.png)
 
 > 실제 게임 화면입니다(WoW Forever, 한국어 클라이언트). 캐릭터 · 다른 플레이어 이름과 채팅 내용은 가렸습니다.
@@ -61,8 +57,6 @@ Collects group posts from chat by dungeon and helps you write and send your own.
 ## English
 
 ![Writing a post](https://raw.githubusercontent.com/BayzUI/BayzUI-GroupFinder/main/docs/images/ui_en.png)
-
-![Live LFG Board & Silent Layer Swap Demo](docs/images/demo_lfg.gif)
 
 ![Settings window](https://raw.githubusercontent.com/BayzUI/BayzUI-GroupFinder/main/docs/images/settings_en.png)
 
@@ -148,7 +142,7 @@ All **BayzUI** addons share a unified look, combat-safe architecture, gamepad na
 | [BayzUI - Flight Map](https://www.curseforge.com/wow/addons/bayzui-flight-map) | Clean dedicated flight master map displaying taxi points, travel times and flight costs without world map icon clutter. | `/bzfl, /bzflight` |
 | [BayzUI - Font Changer](https://www.curseforge.com/wow/addons/bayzui-font-changer) | Customize fonts and scaling independently for game UI, chat frames, floating combat numbers and nameplates (CJK ready). | `/bzfont, /글꼴` |
 | [BayzUI - Frame Mover](https://www.curseforge.com/wow/addons/bayzui-frame-mover) | Drag, Ctrl+Wheel resize and permanently save positions for default WoW UI frames with combat-safe layout restoration. | `/bzmv, /bzmove, /창이동` |
-| [BayzUI - Group Finder](https://www.curseforge.com/wow/addons/bayzui-group-finder) **(this addon)** | Auto-sorted LFG dungeon chat board, easy recruitment poster, watch/ignore player notes & 100% silent addon layer swap. | `/bzgf, /파티찾기` |
+| [BayzUI - Group Finder](https://www.curseforge.com/wow/addons/bayzui-group-finder) **(this addon)** | Auto-sorted LFG dungeon chat board, easy recruitment poster and watch/ignore player notes. | `/bzgf, /파티찾기` |
 | [BayzUI - Map Finder](https://www.curseforge.com/wow/addons/bayzui-map-finder) | Offline world map database for NPCs, mobs, quests, hunter pets, herb/ore heatmaps, road routing & 3D waypoint arrow. | `/bzmf, /bzmap` |
 | [BayzUI - Professions](https://www.curseforge.com/wow/addons/bayzui-professions) | Browse learned & unlearned profession recipes in one tabbed window, track alt crafters and inspect reagent usage tooltips. | `/bzpr, /전문기술, /제조법` |
 | [BayzUI - Quest](https://www.curseforge.com/wow/addons/bayzui-quest) | All-in-one Forever quest tracker, map pins, auto accept/turn-in, Tier 0.5/1 & Undermine tracker, PvP Hub & XP summary. | `/bzq, /bzquest` |

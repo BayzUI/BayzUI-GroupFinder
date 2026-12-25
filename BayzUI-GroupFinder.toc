@@ -42,7 +42,7 @@ Modules\Collector.lua
 Modules\Channels.lua
 Modules\Composer.lua
 Modules\Greeter.lua
-Modules\LayerAndNotes.lua
+Modules\PlayerNotes.lua
 Modules\CompanionLog.lua
 Modules\ChatShield.lua
 Modules\PartyGPS.lua
