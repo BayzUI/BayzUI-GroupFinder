@@ -18,7 +18,7 @@ end
 function ns.PlaceLauncherDefault(btn)
     local gp = _G.BayzUI_GamePad or ns.GamePad
     if gp and gp.PlaceLauncherDefault then
-        gp.PlaceLauncherDefault(btn)
+        gp.PlaceLauncherDefault(btn, ns.db and ns.db.firstLayout)
         return
     end
     btn:ClearAllPoints()

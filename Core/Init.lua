@@ -261,8 +261,16 @@ local function fillDefaults(db, defaults)
     end
 end
 
+-- First install only: accounts that already have saved settings keep theirs (db.firstLayout marks the new ones).
+function ns.FirstLayout(db)
+    db.frames.main = { "TOP", "TOP", -171, -89 }
+end
+
 function ns:InitDB()
-    if type(_G.BayzUI_GroupFinderDB) ~= "table" then _G.BayzUI_GroupFinderDB = {} end
+    if type(_G.BayzUI_GroupFinderDB) ~= "table" then
+        _G.BayzUI_GroupFinderDB = { firstLayout = 1, frames = {} }
+        ns.FirstLayout(_G.BayzUI_GroupFinderDB)
+    end
     local db = _G.BayzUI_GroupFinderDB
     fillDefaults(db, self.DEFAULTS)
     for _, key in ipairs({ "watch", "blocked", "frames", "compose", "companionLogDB" }) do

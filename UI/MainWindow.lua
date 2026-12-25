@@ -2199,9 +2199,11 @@ end
 
 function ns.ResetMainWindowPosition()
     ns.db.frames.main = nil
+    if ns.db.firstLayout then ns.FirstLayout(ns.db) end
     if window then
+        local p = ns.db.frames.main or { "CENTER", "CENTER", 0, 40 }
         window:ClearAllPoints()
-        window:SetPoint("CENTER", UIParent, "CENTER", 0, 40)
+        window:SetPoint(p[1], UIParent, p[2], p[3], p[4])
     end
 end
 
