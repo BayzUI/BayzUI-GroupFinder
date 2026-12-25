@@ -1,9 +1,13 @@
-# v1.0.5
+# v1.0.6
 
 ### 한국어
-- 변경: 위상 이동 기능을 뺐습니다. 위상 이동 요청, 자동 초대와 자동 수락, 임시 파티 자동 탈퇴, 관련 버튼과 설정이 모두 없어졌습니다.
-- 파티 찾기, 모집 글 쓰기, 플레이어 메모, 키워드 알림은 그대로입니다. "위상 · 메모" 탭은 "메모" 탭이 되었습니다.
+- 변경: 처음 설치하면 파티 찾기 창이 새 기본 위치에서 열립니다.
+- 새로 설치한 경우, 위치 초기화를 누르면 이 새 기본 위치로 돌아갑니다.
+- 변경: 처음 설치하면 화면의 애드온 아이콘 줄이 새 기본 위치에서 시작합니다.
+- 이미 쓰고 계신 분의 위치와 설정은 바뀌지 않습니다.
 
 ### English
-- Changed: the layer swap feature has been removed, including swap requests, automatic invites and accepts, automatic leaving of temporary groups, and the related buttons and settings.
-- Group search, recruitment posts, player notes and keyword alerts stay the same. The "Layer & Notes" tab is now "Notes".
+- Changed: on a first install, the group finder window opens at a new default place.
+- On a new install, resetting the position returns to this new default place.
+- Changed: on a first install, the row of addon icons starts at a new default place.
+- If you already use this addon, your places and settings stay as they are.
