@@ -17,7 +17,7 @@ local function mainTalentTree()
     local tooltipAddon = _G.BayzUI_Tooltip
     if type(tooltipAddon) == "table" and type(tooltipAddon.GetPlayerTalentTreeName) == "function" then
         local ok, name = pcall(tooltipAddon.GetPlayerTalentTreeName)
-        if ok and type(name) == "string" and name ~= "" and not isSecret(name) then return name end
+        if ok and type(name) == "string" and not isSecret(name) and name ~= "" then return name end
     end
     if not (GetNumTalentTabs and GetTalentTabInfo) then return nil end
     local ok, tabs = pcall(GetNumTalentTabs)
@@ -122,9 +122,9 @@ local function memberName(guid)
         local unitGuid = UnitExists(unit) and UnitGUID(unit)
         if unitGuid and not isSecret(unitGuid) and unitGuid == guid then
             local name, second = UnitName(unit)
-            if type(name) == "string" and name ~= "" and not isSecret(name)
+            if type(name) == "string" and not isSecret(name) and name ~= ""
                 and name ~= (_G.UNKNOWNOBJECT or "") then
-                if type(second) == "string" and second ~= "" and not isSecret(second) then
+                if type(second) == "string" and not isSecret(second) and second ~= "" then
                     local realm = GetRealmName and GetRealmName() or ""
                     local normalized = GetNormalizedRealmName and GetNormalizedRealmName() or ""
                     if second ~= realm and second ~= normalized and second ~= realm:gsub("%s+", "") then
@@ -262,11 +262,11 @@ local function queueThanks(key, name)
 end
 
 local function strangerName(unit)
-    if type(unit) ~= "string" or unit == "" or isSecret(unit) then return nil end
+    if type(unit) ~= "string" or isSecret(unit) or unit == "" then return nil end
     if not truthy(UnitExists, unit) or not truthy(UnitIsPlayer, unit) then return nil end
     if truthy(UnitIsUnit, unit, "player") or truthy(UnitInParty, unit) or truthy(UnitInRaid, unit) then return nil end
     local ok, name = pcall(UnitName, unit)
-    if not ok or type(name) ~= "string" or name == "" or isSecret(name) or name == (_G.UNKNOWNOBJECT or "") then return nil end
+    if not ok or type(name) ~= "string" or isSecret(name) or name == "" or name == (_G.UNKNOWNOBJECT or "") then return nil end
     return name
 end
 
