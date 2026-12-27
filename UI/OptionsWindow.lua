@@ -217,7 +217,7 @@ function ns:RegisterBlizzardOptions()
             openText = function() return (ns:L("settings") or "설정") .. " (/bzgf config)" end,
             mainText = function() return ns:L("panelOpen") end,
             onOpen = function() ns:ToggleOptions() end,
-            onMain = function() ns.ToggleMainWindow("browse") end,
+            onMain = function() ns.ToggleMainWindow() end,
             hint = function() return ns:L("panelHint") end,
         })
     end
