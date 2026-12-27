@@ -1,7 +1,7 @@
-# v1.0.7
+# v1.0.8
 
 ### 한국어
-- 수정: 게임이 숨긴 값을 확인할 때 오류가 날 수 있던 곳을 고쳤습니다.
+- 수정: 애드온 아이콘으로 연 창을 아이콘을 다시 눌러 닫을 수 있습니다. 보던 탭도 `/bzgf` 명령어처럼 그대로 유지됩니다.
 
 ### English
-- Fixed: places that could raise an error when checking a value the game keeps hidden.
+- Fixed: clicking the addon icon again now closes the window, and the last tab is kept, the same as `/bzgf`.
