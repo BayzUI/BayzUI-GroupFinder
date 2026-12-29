@@ -386,7 +386,7 @@ local function postInCategory(post, category)
     if sizeWant then
         for _, key in ipairs(post.keys) do
             local dungeon = ns.DungeonByKey[key]
-            if dungeon and (dungeon.raidSize or 5) == sizeWant then return true end
+            if dungeon and ns:GetGroupCapacity(key) == sizeWant then return true end
         end
         return false
     end
@@ -504,7 +504,7 @@ function ns.CountByCategory()
                     counts[dungeon.parent] = (counts[dungeon.parent] or 0) + 1
                 end
                 if dungeon then
-                    local sz = dungeon.raidSize or 5
+                    local sz = ns:GetGroupCapacity(key)
                     local sKey = "size:" .. sz
                     if not sizeSeen[sKey] then
                         sizeSeen[sKey] = true

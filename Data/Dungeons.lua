@@ -97,7 +97,7 @@ ns.Dungeons = {
     { key = "dmn", parent = "dmaul", min = 56, max = 60,
       name = { koKR = "혈투의 전장 - 북쪽", enUS = "Dire Maul - North", deDE = "Düsterbruch - Nord", frFR = "Haches-Tripes - Nord", esES = "La Masacre - Norte", ruRU = "Забытый город: север", zhCN = "厄运之槌 - 北", zhTW = "厄運之槌 - 北方" },
       keys = { "혈투북", "혈투 북", "dmn", "dm north", "dm:n", "tribute", "공물" } },
-    { key = "ubrs", min = 59, max = 60,
+    { key = "ubrs", min = 59, max = 60, groupSize = 10,
       name = { koKR = "검은바위 첨탑 상층", enUS = "Upper Blackrock Spire", deDE = "Obere Schwarzfelsspitze", frFR = "Sommet du pic Rochenoire", esES = "Cumbre de Roca Negra Superior", ruRU = "Верхняя часть пика Черной горы", zhCN = "黑石塔上层", zhTW = "黑石塔上層" },
       keys = { "첨탑상층", "검첨상", "상층", "ubrs", "upper spire" } },
     { key = "strat", min = 58, max = 60,
@@ -154,7 +154,7 @@ end
 
 function ns:GetGroupCapacity(key)
     local dungeon = self.DungeonByKey[key]
-    return dungeon and dungeon.raidSize or 5
+    return dungeon and (dungeon.raidSize or dungeon.groupSize) or 5
 end
 
 function ns:DungeonFitsLevel(key, level)

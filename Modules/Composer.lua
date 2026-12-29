@@ -361,12 +361,12 @@ function ns.StopRepeat(silent)
     if ns.HideRepostReminder then ns.HideRepostReminder() end
 end
 
-function ns.StartRepeat(text, target, mode)
+function ns.StartRepeat(text, target, mode, capacity)
     local every = ns.RepeatInterval()
     if every <= 0 then repeatState = nil return end
     local targets = {}
     for _, value in ipairs(type(target) == "table" and target or { target }) do targets[#targets + 1] = value end
-    repeatState = { text = text, target = targets, mode = mode, count = 1, nextAt = GetTime() + every }
+    repeatState = { text = text, target = targets, mode = mode, capacity = capacity or 5, count = 1, nextAt = GetTime() + every }
 end
 
 local REMIND_SOUNDS = { "MAP_PING", "IG_PLAYER_INVITE", "TELL_MESSAGE", "READY_CHECK" }
@@ -386,7 +386,7 @@ local function groupDone(state)
 
     if state.mode == "lfg" then return true end
     local n = type(GetNumGroupMembers) == "function" and GetNumGroupMembers() or 0
-    return n >= 5
+    return n >= state.capacity
 end
 
 function ns.RepostNow()

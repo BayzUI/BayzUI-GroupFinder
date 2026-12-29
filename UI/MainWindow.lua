@@ -155,7 +155,7 @@ local function categoryItems()
         if sf == "all" or sf == sec.key then
             local bucket = {}
             for _, dungeon in ipairs(ns.Dungeons) do
-                if (dungeon.raidSize or 5) == sec.sizeNum then
+                if ns:GetGroupCapacity(dungeon.key) == sec.sizeNum then
                     bucket[#bucket + 1] = dungeon
                 end
             end
@@ -1264,7 +1264,7 @@ local function dungeonMenuItems()
     for _, sec in ipairs(SIZE_SECTIONS) do
         local bucket = {}
         for _, dungeon in ipairs(ns.Dungeons) do
-            if (dungeon.raidSize or 5) == sec.sizeNum then
+            if ns:GetGroupCapacity(dungeon.key) == sec.sizeNum then
                 bucket[#bucket + 1] = dungeon
             end
         end
@@ -1356,9 +1356,10 @@ local function buildCompose(parent)
     compose.minus:SetPoint("TOPLEFT", x1, -246)
     compose.sizeValue = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
     compose.sizeValue:SetPoint("LEFT", compose.minus, "RIGHT", 10, 0)
-    compose.sizeValue:SetWidth(44)
+    compose.sizeValue:SetWidth(66)           -- "40 / 40" on one line
+    if compose.sizeValue.SetWordWrap then compose.sizeValue:SetWordWrap(false) end
     compose.plus = UIKit:CreateButton(panel, 28, 28, "+")
-    compose.plus:SetPoint("LEFT", compose.minus, "RIGHT", 64, 0)
+    compose.plus:SetPoint("LEFT", compose.minus, "RIGHT", 86, 0)
     compose.minus:SetScript("OnClick", function()
         composeState().size = math.max(1, composeState().size - 1); onChange()
     end)
@@ -1472,7 +1473,7 @@ local function buildCompose(parent)
         local ok, sent, tried = ns.SendPost(text, targets)
         if ok then
             compose.status = (tried or 1) > 1 and string.format(ns:L("sentCount"), sent, tried) or ns:L("sentMsg")
-            ns.StartRepeat(text, targets, c.mode)
+            ns.StartRepeat(text, targets, c.mode, ns:GetGroupCapacity(c.dungeon))
             if reminder and reminder:IsShown() and updateReminderPost then
                 updateReminderPost(reminder)
             end

@@ -268,7 +268,7 @@ end
 
 function ns:InitDB()
     if type(_G.BayzUI_GroupFinderDB) ~= "table" then
-        _G.BayzUI_GroupFinderDB = { firstLayout = 1, frames = {} }
+        _G.BayzUI_GroupFinderDB = { firstLayout = 1, frames = {}, thankBuffs = false }
         ns.FirstLayout(_G.BayzUI_GroupFinderDB)
     end
     local db = _G.BayzUI_GroupFinderDB
@@ -300,6 +300,7 @@ boot:SetScript("OnEvent", function(self, event, name)
     if name ~= ns.ADDON_NAME then return end
     self:UnregisterEvent("ADDON_LOADED")
     ns:InitDB()
+    if ns.ChatShield then ns.ChatShield.LoadLog() end
     if ns.StartCollector then ns.StartCollector() end
     if ns.CreateLauncher then ns.CreateLauncher() end
     if ns.RegisterBlizzardOptions then ns:RegisterBlizzardOptions() end

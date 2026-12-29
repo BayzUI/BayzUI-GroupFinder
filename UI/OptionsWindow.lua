@@ -166,6 +166,11 @@ local function ensureWindow()
                         rows = {
                             { kind = "action", key = "openMain", text = function() return ns:L("panelOpen") end,
                                 run = function() ns.ToggleMainWindow("browse") end },
+                            { kind = "action", key = "openWhispers",
+                                text = function()
+                                    return format(ns:L("whisperOpen"), ns.ChatShield and ns.ChatShield.SavedCount() or 0)
+                                end,
+                                run = function() if ns.ChatShield then ns.ChatShield.ShowInboxPanel() end end },
                             { kind = "action", key = "unblock",
                                 enabled = function() return blockedCount() > 0 end,
                                 text = function() return format(ns:L("unblock"), blockedCount()) end,
@@ -179,6 +184,7 @@ local function ensureWindow()
                                     ns.ResetMainWindowPosition()
                                     ns.db.frames.icon = nil
                                     ns.db.frames.settings = nil
+                                    if ns.ChatShield then ns.ChatShield.ResetPanelPosition() end
                                     local icon = _G.BayzUI_GroupFinderIcon
                                     if icon then
                                         icon:ClearAllPoints()
@@ -241,6 +247,8 @@ SlashCmdList.BAYZUIGROUPFINDER = function(msg)
         ns.ToggleMainWindow("compose")
     elseif msg == "channels" or msg == "채널" then
         ns.PrintChannels()
+    elseif msg == "whisper" or msg == "귓속말" then
+        if ns.ChatShield then ns.ChatShield.ToggleInboxPanel() end
     elseif msg == "clear" then
         ns.ClearPosts()
     elseif msg == "icon" or msg == "아이콘" then

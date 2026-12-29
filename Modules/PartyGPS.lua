@@ -434,6 +434,7 @@ function PartyGPS.ShowPanel(preSnap)
                 p.rows[i] = fs
             end
             p:Hide()
+            if UISpecialFrames then UISpecialFrames[#UISpecialFrames + 1] = "BayzUIPartyGPSPanel" end
             gpsPanel = p
         end
     end

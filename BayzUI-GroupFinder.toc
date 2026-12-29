@@ -28,7 +28,7 @@
 ## IconTexture: Interface\AddOns\BayzUI-GroupFinder\Media\Icon
 ## AddonCompartmentFunc: BayzUI_GroupFinder_OnAddonCompartmentClick
 ## X-Curse-Project-ID: 1785723
-## SavedVariables: BayzUI_GroupFinderDB, BayzUI_SharedData, BayzUI_ShareStore_GroupFinder
+## SavedVariables: BayzUI_GroupFinderDB, BayzUI_SharedData, BayzUI_ShareStore_GroupFinder, BayzUI_GroupFinderWhispers
 
 Libs\BayzUIGamePad\GamePad.lua
 Libs\BayzUISkin\Skin.lua

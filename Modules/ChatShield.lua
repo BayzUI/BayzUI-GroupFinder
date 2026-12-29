@@ -1,17 +1,22 @@
 local _, ns = ...
 local type, pairs, ipairs, tonumber, tostring, pcall, rawget =
     type, pairs, ipairs, tonumber, tostring, pcall, rawget
-local format, sort, min, max = string.format, table.sort, math.min, math.max
+local select = select
+local format, min, max = string.format, math.min, math.max
 
 local ChatShield = {}
 ns.ChatShield = ChatShield
 
 local REPEAT_WINDOW = 90
-local MAX_THREADS = 16
+local MAX_SAVED = 200
+local MAX_PER_SENDER = 50
+local KEEP_SECONDS = 30 * 86400
+local CLEAR_CONFIRM_SECONDS = 4
 local MAX_SEEN_KEYS = 200
 
 local PUBLIC_EVENTS = { "CHAT_MSG_CHANNEL", "CHAT_MSG_YELL", "CHAT_MSG_SAY" }
 local WHISPER_EVENTS = { "CHAT_MSG_WHISPER", "CHAT_MSG_BN_WHISPER" }
+local REPLY_EVENTS = { "CHAT_MSG_WHISPER_INFORM", "CHAT_MSG_BN_WHISPER_INFORM" }
 
 local RMT_PATTERNS = {
     "g2g%.com", "eldorado%.gg", "buy%s+gold", "cheap%s+gold", "gold%s*4%s*sale",
@@ -22,7 +27,6 @@ local GROUP_REQ_WORDS = {
 }
 
 local recentPublic, recentCount = {}, 0
-local threads = {}
 local blockedCount = 0
 local hooksInstalled = false
 local inboxPill, inboxPanel = nil, nil
@@ -99,14 +103,16 @@ local function maskedName(raw)
 end
 
 function ChatShield.ShownName(item)
-    if item.isBnet and (gameMasks("battleTagNameMasking") or gameMasks("realIDNameMasking")) then
-        return maskedName(item.raw)
+    if item.isBnet then
+        if gameMasks("battleTagNameMasking") or gameMasks("realIDNameMasking") then return maskedName(item.raw) end
+        return item.raw or ""
     end
-    return item.display or item.raw or ""
+    return displaySender(item.raw)
 end
 
 function ChatShield.ShownMessage(item)
-    local text = item.lastMsg or ""
+    if item.gone then return textL("whisperGone", "(This message can no longer be shown.)") end
+    local text = item.text or ""
     if gameMasks("whisperMessageMasking") then
         return (text:gsub("[%z\1-\127\194-\244][\128-\191]*", "*"))
     end
@@ -196,29 +202,125 @@ function ChatShield.GetBlockedCount()
     return blockedCount
 end
 
+-- Kept in its own saved variable so that settings backups never carry other people's messages.
+local function savedLog()
+    local log = rawget(_G, "BayzUI_GroupFinderWhispers")
+    if type(log) ~= "table" then
+        log = {}
+        _G.BayzUI_GroupFinderWhispers = log
+    end
+    return log
+end
+
+local function wallTime()
+    return (type(time) == "function" and time()) or 0
+end
+
+local function currentCharacter()
+    if type(ns.PlayerName) ~= "function" then return nil end
+    local ok, name = pcall(ns.PlayerName)
+    name = ok and safeStr(name) or nil
+    return name ~= "" and name or nil
+end
+
+local function senderKey(name, isBnet)
+    return (isBnet and name or shortSender(name)):lower()
+end
+
+-- Battle.net names arrive as a code that only works until logout, so the BattleTag is stored instead.
+local function bnetName(author, accountID)
+    local api = rawget(_G, "C_BattleNet")
+    local fn = type(api) == "table" and api.GetAccountInfoByID
+    if type(fn) == "function" and accountID ~= nil and not (issecretvalue and issecretvalue(accountID)) then
+        local ok, info = pcall(fn, accountID)
+        local tag = ok and type(info) == "table" and safeStr(info.battleTag) or nil
+        if tag and tag ~= "" then return tag end
+    end
+    return author
+end
+
+local function oldestIndex(log, matches)
+    local fallback
+    for i = 1, #log do
+        if not matches or matches(log[i]) then
+            if not log[i].unread then return i end
+            fallback = fallback or i
+        end
+    end
+    return fallback
+end
+
+-- Read messages go first; an unread one is dropped only when nothing read is left.
+local function trimLog(log, key)
+    if key then
+        local function same(item) return item.key == key end
+        local n = 0
+        for i = 1, #log do if same(log[i]) then n = n + 1 end end
+        while n > MAX_PER_SENDER do
+            table.remove(log, oldestIndex(log, same))
+            n = n - 1
+        end
+    end
+    while #log > MAX_SAVED do table.remove(log, oldestIndex(log)) end
+end
+
+function ChatShield.LoadLog()
+    local old, now = savedLog(), wallTime()
+    local log = {}
+    for i = 1, #old do
+        local item = old[i]
+        if type(item) == "table" and type(item.key) == "string" and type(item.raw) == "string"
+            and type(item.text) == "string" and type(item.t) == "number" and now - item.t < KEEP_SECONDS then
+            if item.text:find("|K", 1, true) then item.text, item.gone = "", true end
+            if item.raw:find("|K", 1, true) then item.raw = "Battle.net" end
+            log[#log + 1] = item
+        end
+    end
+    _G.BayzUI_GroupFinderWhispers = log
+    trimLog(log)
+    ChatShield.RefreshInboxUI()
+end
+
 function ChatShield.UnreadCount()
     local n = 0
-    for _, t in pairs(threads) do
-        if t.unread then n = n + 1 end
+    for _, item in ipairs(savedLog()) do
+        if item.unread then n = n + 1 end
     end
     return n
 end
 
-function ChatShield.ListThreads()
-    local out = {}
-    for _, t in pairs(threads) do
-        out[#out + 1] = t
+function ChatShield.SavedCount()
+    return #savedLog()
+end
+
+-- Unread first, then newest first.
+function ChatShield.ListMessages()
+    local log, out = savedLog(), {}
+    for pass = 1, 2 do
+        for i = #log, 1, -1 do
+            if (log[i].unread and true or false) == (pass == 1) then out[#out + 1] = log[i] end
+        end
     end
-    sort(out, function(a, b)
-        if a.unread ~= b.unread then return a.unread end
-        if a.at ~= b.at then return a.at > b.at end
-        return a.key < b.key
-    end)
     return out
 end
 
 function ChatShield.MarkAllRead()
-    for _, t in pairs(threads) do t.unread = false end
+    for _, item in ipairs(savedLog()) do item.unread = false end
+    ChatShield.RefreshInboxUI()
+end
+
+function ChatShield.MarkSenderRead(author, isBnet)
+    local name = safeStr(author)
+    if not name or name == "" then return end
+    local key, changed = senderKey(name, isBnet), false
+    for _, item in ipairs(savedLog()) do
+        if item.unread and item.key == key then item.unread, changed = false, true end
+    end
+    if changed then ChatShield.RefreshInboxUI() end
+end
+
+function ChatShield.ClearLog()
+    _G.BayzUI_GroupFinderWhispers = {}
     ChatShield.RefreshInboxUI()
 end
 
@@ -227,33 +329,24 @@ function ChatShield.RecordWhisper(author, msg, isBnet)
     local sAuthor = safeStr(author)
     local sMsg = safeStr(msg)
     if not sAuthor or not sMsg or sAuthor == "" then return nil end
-    if isSelfAuthor(sAuthor) then return nil end
-    local key = shortSender(sAuthor):lower()
+    if not isBnet and isSelfAuthor(sAuthor) then return nil end
+    local key = senderKey(sAuthor, isBnet)
     if key == "" then return nil end
-    local now = nowSec()
-    local rec = threads[key]
-    if not rec then
-        rec = { key = key, raw = sAuthor, count = 0 }
-        threads[key] = rec
-    end
-    rec.raw = sAuthor
-    rec.display = displaySender(sAuthor)
-    rec.lastMsg = #sMsg > 70 and (sMsg:sub(1, 67) .. "...") or sMsg
-    rec.isRequest = ChatShield.IsGroupRequest(sMsg)
-    rec.isBnet = isBnet and true or false
-    rec.at = now
-    rec.unread = true
-    rec.count = (rec.count or 0) + 1
-
-    -- Enforce thread cap
-    local list = ChatShield.ListThreads()
-    if #list > MAX_THREADS then
-        for i = MAX_THREADS + 1, #list do
-            threads[list[i].key] = nil
-        end
-    end
+    local log = savedLog()
+    local item = {
+        t = wallTime(), key = key, raw = sAuthor, text = sMsg, to = currentCharacter(),
+        isRequest = ChatShield.IsGroupRequest(sMsg), isBnet = isBnet and true or false, unread = true,
+    }
+    log[#log + 1] = item
+    trimLog(log, key)
     ChatShield.RefreshInboxUI()
-    return rec
+    return item
+end
+
+function ChatShield.ShownTime(item)
+    if type(date) ~= "function" then return "" end
+    if date("%Y%m%d", item.t) == date("%Y%m%d", wallTime()) then return date("%H:%M", item.t) end
+    return date("%m-%d %H:%M", item.t)
 end
 
 local function ensureInboxUI()
@@ -286,11 +379,7 @@ local function ensureInboxUI()
             if inboxPanel then inboxPanel:Hide() end
             return
         end
-        if inboxPanel and inboxPanel:IsShown() then
-            inboxPanel:Hide()
-        else
-            ChatShield.ShowInboxPanel()
-        end
+        ChatShield.ToggleInboxPanel()
     end)
     pill:SetScript("OnEnter", function(self)
         if self.SetBackdropBorderColor then
@@ -299,12 +388,12 @@ local function ensureInboxUI()
         if not GameTooltip then return end
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:SetText(textL("whisperTipTitle", "Whispers & Group Requests"), 0.88, 0.64, 1.0)
-        local list = ChatShield.ListThreads()
+        local list = ChatShield.ListMessages()
         local shown = min(4, #list)
         for i = 1, shown do
             local it = list[i]
             local prefix = it.unread and "• " or ""
-            GameTooltip:AddLine(prefix .. ChatShield.ShownName(it) .. ": " .. ChatShield.ShownMessage(it),
+            GameTooltip:AddLine(prefix .. ChatShield.ShownTime(it) .. " " .. ChatShield.ShownName(it) .. ": " .. ChatShield.ShownMessage(it),
                 it.unread and 0.96 or 0.70, it.unread and 0.90 or 0.74, it.unread and 1.0 or 0.80, true)
         end
         GameTooltip:AddLine(" ")
@@ -322,60 +411,213 @@ local function ensureInboxUI()
     return pill
 end
 
+local PANEL_WIDTH, PANEL_HEIGHT = 420, 360
+local LIST_TOP, LIST_BOTTOM = 52, 44
+
+local function placePanel(panel)
+    panel:ClearAllPoints()
+    local pos = ns.db and ns.db.frames and ns.db.frames.whispers
+    if type(pos) == "table" and pos[1] then
+        panel:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4])
+    else
+        panel:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 18, 203)
+    end
+end
+
+function ChatShield.ResetPanelPosition()
+    if ns.db and ns.db.frames then ns.db.frames.whispers = nil end
+    if inboxPanel then placePanel(inboxPanel) end
+end
+
+local function openReply(item)
+    item.unread = false
+    ChatShield.RefreshInboxUI()
+    if item.isBnet then return end
+    local util = rawget(_G, "ChatFrameUtil")
+    local sendTell = (type(util) == "table" and type(util.SendTell) == "function" and util.SendTell)
+        or rawget(_G, "ChatFrame_SendTell")
+    if type(sendTell) == "function" then pcall(sendTell, item.raw) end
+end
+
+local function createRow(panel)
+    local row = CreateFrame("Button", nil, panel)
+    row.head = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    row.head:SetPoint("TOPLEFT", 4, -4)
+    row.head:SetPoint("TOPRIGHT", -4, -4)
+    row.head:SetJustifyH("LEFT")
+    row.head:SetWordWrap(false)
+    row.body = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    row.body:SetPoint("TOPLEFT", 4, -20)
+    row.body:SetWidth(PANEL_WIDTH - 24)
+    row.body:SetJustifyH("LEFT")
+    row.body:SetWordWrap(true)
+    local hover = row:CreateTexture(nil, "BACKGROUND")
+    hover:SetAllPoints()
+    hover:SetColorTexture(1, 1, 1, 0.06)
+    hover:Hide()
+    row:SetScript("OnClick", function(self) if self.item then openReply(self.item) end end)
+    row:SetScript("OnEnter", function(self)
+        hover:Show()
+        if not GameTooltip or not self.item then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(ChatShield.ShownName(self.item), 0.88, 0.64, 1.0)
+        GameTooltip:AddLine(self.item.isBnet and textL("whisperMarkOne", "Click: Mark as read")
+            or textL("whisperRowTip", "Click: Reply by whisper"), 1.0, 0.84, 0.30)
+        GameTooltip:Show()
+    end)
+    row:SetScript("OnLeave", function(self)
+        hover:Hide()
+        if GameTooltip and GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+    end)
+    return row
+end
+
+local function drawRow(row, item)
+    row.item = item
+    local head = ChatShield.ShownTime(item) .. "  " .. ChatShield.ShownName(item)
+    if item.to and item.to ~= currentCharacter() then head = head .. "  > " .. item.to end
+    if item.isRequest then head = textL("whisperReqTag", "[LFG] ") .. head end
+    row.head:SetText((item.unread and "• " or "") .. head)
+    row.body:SetText(ChatShield.ShownMessage(item))
+    if item.unread then
+        row.head:SetTextColor(0.88, 0.64, 1.0)
+        row.body:SetTextColor(0.96, 0.92, 1.0)
+    else
+        row.head:SetTextColor(0.66, 0.72, 0.78)
+        row.body:SetTextColor(0.72, 0.76, 0.80)
+    end
+    local height = 20 + max(12, row.body:GetStringHeight() or 12) + 6
+    row:SetHeight(height)
+    return height
+end
+
+local function drawPanel()
+    local panel = inboxPanel
+    if not panel then return end
+    local list = ChatShield.ListMessages()
+    panel.offset = max(0, min(panel.offset or 0, #list - 1))
+    local room, used, count = PANEL_HEIGHT - LIST_TOP - LIST_BOTTOM, 0, 0
+    for i = panel.offset + 1, #list do
+        local row = panel.rows[count + 1]
+        if not row then
+            row = createRow(panel)
+            panel.rows[count + 1] = row
+        end
+        local height = drawRow(row, list[i])
+        if count > 0 and used + height > room then
+            row:Hide()
+            break
+        end
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", 8, -LIST_TOP - used)
+        row:SetPoint("TOPRIGHT", -8, -LIST_TOP - used)
+        row:Show()
+        used, count = used + height, count + 1
+    end
+    for i = count + 1, #panel.rows do
+        panel.rows[i].item = nil
+        panel.rows[i]:Hide()
+    end
+    panel.more = panel.offset + count < #list
+    panel.title:SetText(textL("whisperInboxTitle", "Whispers & Group Requests"))
+    panel.note:SetText(#list == 0 and "" or format("%d-%d / %d", panel.offset + 1, panel.offset + count, #list))
+    panel.empty:SetText(#list == 0 and textL("whisperEmpty", "No saved whispers.") or "")
+    panel.markRead:SetLabel(textL("whisperMarkRead", "Mark read"))
+    panel.markRead:SetEnabledState(ChatShield.UnreadCount() > 0)
+    panel.clear:SetLabel(panel.clearArmed and textL("whisperClearSure", "Click again to delete")
+        or textL("whisperClear", "Delete all"))
+    panel.clear:SetEnabledState(#list > 0)
+end
+
 local function ensureInboxPanel()
     if inboxPanel then return inboxPanel end
-    if type(CreateFrame) ~= "function" or not UIParent then return nil end
-    local ok, panel = pcall(CreateFrame, "Frame", "BayzUIWhisperInboxPanel", UIParent, "BackdropTemplate")
-    if not ok or not panel then ok, panel = pcall(CreateFrame, "Frame", "BayzUIWhisperInboxPanel", UIParent) end
-    if not ok or not panel then return nil end
-    panel:SetSize(300, 180)
-    panel:SetPoint("BOTTOMLEFT", inboxPill or UIParent, "TOPLEFT", 0, 6)
+    local kit = ns.UIKit
+    if type(CreateFrame) ~= "function" or not UIParent or not (kit and kit.CreateButton) then return nil end
+    local S = ns.Style
+    local panel = CreateFrame("Frame", "BayzUIWhisperInboxPanel", UIParent, "BackdropTemplate")
+    panel:SetSize(PANEL_WIDTH, PANEL_HEIGHT)
     panel:SetFrameStrata("DIALOG")
-    if panel.SetBackdrop then
-        pcall(panel.SetBackdrop, panel, { bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
-        pcall(panel.SetBackdropColor, panel, 0.07, 0.09, 0.12, 0.96)
-        pcall(panel.SetBackdropBorderColor, panel, 0.40, 0.30, 0.56, 0.95)
+    kit:ApplySurface(panel, S.bgPrimary, S.border)
+    if ns.Skin then ns.Skin.Window(panel) end
+    if UISpecialFrames then table.insert(UISpecialFrames, "BayzUIWhisperInboxPanel") end
+    panel:SetMovable(true)
+    panel:SetClampedToScreen(false)
+    panel:EnableMouse(true)
+    panel:RegisterForDrag("LeftButton")
+    panel:SetScript("OnDragStart", panel.StartMoving)
+    panel:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        local point, _, relPoint, x, y = self:GetPoint(1)
+        if ns.db and ns.db.frames then
+            ns.db.frames.whispers = { point, relPoint, math.floor((x or 0) + 0.5), math.floor((y or 0) + 0.5) }
+        end
+    end)
+    placePanel(panel)
+
+    local close = kit:CreateCloseButton(panel, function() panel:Hide() end)
+    close:SetPoint("TOPRIGHT", -8, -8)
+    panel.title = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    panel.title:SetPoint("TOPLEFT", 12, -10)
+    panel.title:SetPoint("TOPRIGHT", close, "TOPLEFT", -8, -2)
+    panel.title:SetJustifyH("LEFT")
+    panel.title:SetWordWrap(false)
+    panel.title:SetTextColor(0.84, 0.62, 1.0)
+    panel.note = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    panel.note:SetPoint("TOPLEFT", 12, -30)
+    panel.note:SetTextColor(S.textMuted[1], S.textMuted[2], S.textMuted[3])
+    panel.empty = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    panel.empty:SetPoint("CENTER", 0, 8)
+    panel.empty:SetWidth(PANEL_WIDTH - 60)
+    panel.empty:SetTextColor(S.textMuted[1], S.textMuted[2], S.textMuted[3])
+
+    panel.markRead = kit:CreateButton(panel, 150, 26, "", false, "GameFontHighlightSmall")
+    panel.markRead:SetPoint("BOTTOMLEFT", 10, 10)
+    panel.markRead:SetMotionScriptsWhileDisabled(true)
+    panel.markRead.tooltip = function()
+        return textL("whisperMarkReadTip", "Marks all unread whispers as read and closes the inbox.")
     end
-    local hdr = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    hdr:SetPoint("TOPLEFT", 10, -8)
-    hdr:SetText(textL("whisperInboxTitle", "Whispers & Group Requests"))
-    hdr:SetTextColor(0.84, 0.62, 1.0)
-    local clearBtn = CreateFrame("Button", nil, panel)
-    clearBtn:SetSize(64, 16)
-    clearBtn:SetPoint("TOPRIGHT", -8, -7)
-    local cf = clearBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    cf:SetPoint("RIGHT")
-    cf:SetText(textL("whisperMarkRead", "Mark read"))
-    clearBtn:SetScript("OnClick", function()
+    panel.markRead:SetScript("OnClick", function()
         ChatShield.MarkAllRead()
         panel:Hide()
     end)
-    clearBtn:SetScript("OnEnter", function(self)
-        cf:SetTextColor(1.0, 0.88, 0.45)
-        if not GameTooltip then return end
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText(textL("whisperMarkRead", "Mark read"), 0.88, 0.64, 1.0)
-        GameTooltip:AddLine(textL("whisperMarkReadTip", "Marks all unread whispers as read and closes the inbox."), 0.92, 0.95, 0.98, true)
-        GameTooltip:Show()
-    end)
-    clearBtn:SetScript("OnLeave", function(self)
-        cf:SetTextColor(1, 1, 1)
-        if GameTooltip and GameTooltip:IsOwned(self) then GameTooltip:Hide() end
-    end)
-    panel.rows = {}
-    for i = 1, 6 do
-        local row = CreateFrame("Button", nil, panel)
-        row:SetHeight(22)
-        row:SetPoint("TOPLEFT", 8, -28 - (i - 1) * 24)
-        row:SetPoint("TOPRIGHT", -8, -28 - (i - 1) * 24)
-        local txt = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        txt:SetPoint("LEFT", 2, 0)
-        txt:SetPoint("RIGHT", -2, 0)
-        if txt.SetJustifyH then txt:SetJustifyH("LEFT") end
-        if txt.SetWordWrap then txt:SetWordWrap(false) end
-        row.text = txt
-        panel.rows[i] = row
+    panel.clear = kit:CreateButton(panel, 200, 26, "", false, "GameFontHighlightSmall")
+    panel.clear:SetPoint("BOTTOMRIGHT", -10, 10)
+    if ns.Skin then ns.Skin.Button(panel.clear, "red") end
+    panel.clear:SetMotionScriptsWhileDisabled(true)
+    panel.clear.tooltip = function()
+        return format(textL("whisperClearTip", "Deletes every saved whisper. Up to %d are kept on this PC for %d days."),
+            MAX_SAVED, KEEP_SECONDS / 86400)
     end
+    panel.clear:SetScript("OnClick", function()
+        if panel.clearArmed and nowSec() - panel.clearArmed <= CLEAR_CONFIRM_SECONDS then
+            panel.clearArmed = nil
+            ChatShield.ClearLog()
+            return
+        end
+        local armed = nowSec()
+        panel.clearArmed = armed
+        drawPanel()
+        if C_Timer and type(C_Timer.After) == "function" then
+            C_Timer.After(CLEAR_CONFIRM_SECONDS, function()
+                if panel.clearArmed == armed then
+                    panel.clearArmed = nil
+                    if panel:IsShown() then drawPanel() end
+                end
+            end)
+        end
+    end)
+
+    panel:EnableMouseWheel(true)
+    panel:SetScript("OnMouseWheel", function(self, delta)
+        if delta > 0 then
+            self.offset = max(0, (self.offset or 0) - 1)
+        elseif self.more then
+            self.offset = (self.offset or 0) + 1
+        end
+        drawPanel()
+    end)
+    panel:SetScript("OnHide", function(self) self.clearArmed = nil end)
+    panel.rows = {}
     panel:Hide()
     inboxPanel = panel
     return panel
@@ -384,46 +626,17 @@ end
 function ChatShield.ShowInboxPanel()
     local panel = ensureInboxPanel()
     if not panel then return end
-    local list = ChatShield.ListThreads()
-    local shown = min(6, #list)
-    panel:SetHeight(max(60, 34 + shown * 24))
-    for i = 1, 6 do
-        local row = panel.rows[i]
-        local item = list[i]
-        if item then
-            local tag = item.isRequest and (textL("whisperReqTag", "[LFG] ") or "[LFG] ") or ""
-            local prefix = item.unread and "• " or ""
-            row.text:SetText(prefix .. tag .. ChatShield.ShownName(item) .. ": " .. ChatShield.ShownMessage(item))
-            row.text:SetTextColor(item.unread and 0.96 or 0.68, item.unread and 0.88 or 0.72, item.unread and 1.0 or 0.78)
-            row:SetScript("OnClick", function()
-                item.unread = false
-                ChatShield.RefreshInboxUI()
-                if not item.isBnet then
-                    local util = rawget(_G, "ChatFrameUtil")
-                    local sendTell = (type(util) == "table" and type(util.SendTell) == "function" and util.SendTell)
-                        or rawget(_G, "ChatFrame_SendTell")
-                    if type(sendTell) == "function" then pcall(sendTell, item.raw) end
-                end
-            end)
-            row:SetScript("OnEnter", function(self)
-                if not GameTooltip then return end
-                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-                GameTooltip:SetText(ChatShield.ShownName(item), 0.88, 0.64, 1.0)
-                if item.lastMsg and item.lastMsg ~= "" then
-                    GameTooltip:AddLine(ChatShield.ShownMessage(item), 0.94, 0.96, 0.98, true)
-                end
-                GameTooltip:AddLine(textL("whisperRowTip", "Click: Reply by whisper"), 1.0, 0.84, 0.30)
-                GameTooltip:Show()
-            end)
-            row:SetScript("OnLeave", function(self)
-                if GameTooltip and GameTooltip:IsOwned(self) then GameTooltip:Hide() end
-            end)
-            row:Show()
-        else
-            row:Hide()
-        end
-    end
+    panel.offset = 0
+    drawPanel()
     panel:Show()
+end
+
+function ChatShield.ToggleInboxPanel()
+    if inboxPanel and inboxPanel:IsShown() then
+        inboxPanel:Hide()
+    else
+        ChatShield.ShowInboxPanel()
+    end
 end
 
 function ChatShield.RefreshInboxUI()
@@ -432,6 +645,7 @@ function ChatShield.RefreshInboxUI()
         if inboxPanel then inboxPanel:Hide() end
         return
     end
+    if inboxPanel and inboxPanel:IsShown() then drawPanel() end
     local unread = ChatShield.UnreadCount()
     if unread <= 0 then
         if inboxPill then inboxPill:Hide() end
@@ -488,12 +702,19 @@ local evFrame = type(CreateFrame) == "function" and CreateFrame("Frame") or nil
 if evFrame then
     for _, ev in ipairs(WHISPER_EVENTS) do pcall(evFrame.RegisterEvent, evFrame, ev) end
     pcall(evFrame.RegisterEvent, evFrame, "CVAR_UPDATE")
-    evFrame:SetScript("OnEvent", function(_, ev, msg, author)
+    for _, ev in ipairs(REPLY_EVENTS) do pcall(evFrame.RegisterEvent, evFrame, ev) end
+    evFrame:SetScript("OnEvent", function(_, ev, msg, author, ...)
         if ev == "CVAR_UPDATE" then
-            if inboxPanel and inboxPanel:IsShown() then ChatShield.ShowInboxPanel() end
+            if inboxPanel and inboxPanel:IsShown() then drawPanel() end
+            return
+        end
+        local isBnet = ev == "CHAT_MSG_BN_WHISPER" or ev == "CHAT_MSG_BN_WHISPER_INFORM"
+        if isBnet then author = bnetName(author, (select(11, ...))) end
+        if ev == "CHAT_MSG_WHISPER_INFORM" or ev == "CHAT_MSG_BN_WHISPER_INFORM" then
+            ChatShield.MarkSenderRead(author, isBnet)
             return
         end
         if ChatShield.ClassifySpam(ev, msg, author) then return end
-        ChatShield.RecordWhisper(author, msg, ev == "CHAT_MSG_BN_WHISPER")
+        ChatShield.RecordWhisper(author, msg, isBnet)
     end)
 end
