@@ -208,6 +208,12 @@ evFrame:SetScript("OnEvent", function(_, event, message, sender)
         PlayerNotes.CheckGroupRoster()
         if ns.RefreshMainWindow then pcall(ns.RefreshMainWindow) end
     else
-        PlayerNotes.CheckChatKeywords(message, sender)
+        -- The collector alerts for group posts itself, in the same frame: one message, one alert.
+        local function check()
+            if type(ns.KeywordAlerted) == "function" and ns.KeywordAlerted(sender) then return end
+            PlayerNotes.CheckChatKeywords(message, sender)
+        end
+        local timer = rawget(_G, "C_Timer")
+        if type(timer) == "table" and type(timer.After) == "function" then timer.After(0, check) else check() end
     end
 end)

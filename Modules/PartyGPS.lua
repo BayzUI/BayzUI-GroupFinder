@@ -10,9 +10,9 @@ local CAPITAL_PATTERNS = {
     "stormwind", "ironforge", "darnassus", "orgrimmar", "undercity", "thunder bluff",
     "스톰윈드", "아이언포지", "다르나서스", "오그리마", "언더시티", "썬더 블러프",
     "sturmwind", "eisenschmiede", "unterstadt", "donnerfels",
-    "hurlevent", "forgefer", "fossoyeuse", "pitons%-du%-tonnerre",
+    "hurlevent", "forgefer", "fossoyeuse", "pitons-du-tonnerre",
     "ventormenta", "forjaz", "entrañas", "cima del trueno",
-    "штормград", "стальгорн", "дарнас", "оргриммар", "подгород", "громовой утёс",
+    "штормград", "стальгорн", "дарнас", "оргриммар", "подгород", "громовой утес", "громовой утёс",
     "暴风城", "铁炉堡", "达纳苏斯", "奥格瑞玛", "幽暗城", "雷霆崖",
     "暴風城", "鐵爐堡", "達納蘇斯", "奧格瑪", "幽暗城", "雷霆崖",
 }
@@ -43,7 +43,7 @@ end
 function PartyGPS.IsCapitalZone(zone)
     local s = safeStr(zone)
     if not s or s == "" then return false end
-    local low = s:lower()
+    local low = type(ns.LowerText) == "function" and ns.LowerText(s) or s:lower()
     for i = 1, #CAPITAL_PATTERNS do
         if low:find(CAPITAL_PATTERNS[i], 1, true) then return true end
     end

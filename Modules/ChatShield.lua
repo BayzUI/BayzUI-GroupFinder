@@ -8,6 +8,7 @@ local ChatShield = {}
 ns.ChatShield = ChatShield
 
 local REPEAT_WINDOW = 90
+local MIN_REPEAT_LETTERS = 8
 local MAX_SAVED = 200
 local MAX_PER_SENDER = 50
 local KEEP_SECONDS = 30 * 86400
@@ -180,9 +181,11 @@ function ChatShield.ClassifySpam(event, msg, author)
         end
     end
 
-    if event == "CHAT_MSG_WHISPER" then return false, nil end
-
-    -- 3) Public channel/yell/say identical-line flood deduplication (within 90s)
+    -- 3) Identical lines within 90s in a channel or a yell. Talk nearby, whispers and short words ("ㅋㅋ", "thanks") are
+    -- no advertising however often they are said.
+    if event ~= "CHAT_MSG_CHANNEL" and event ~= "CHAT_MSG_YELL" then return false, nil end
+    local _, letters = low:gsub("[%z\1-\127\194-\244][\128-\191]*", "")
+    if letters < MIN_REPEAT_LETTERS then return false, nil end
     local norm = low:gsub("%s+", " "):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
     local key = shortSender(sender):lower() .. "\31" .. norm
     local now = nowSec()

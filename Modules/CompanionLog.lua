@@ -8,6 +8,10 @@ ns.CompanionLog = CompanionLog
 
 local MAX_RECORDS = 300
 local TOAST_DURATION = 25
+local BACK_SECONDS = 30 * 60      -- back in the same dungeon within this time: the same run
+local OVER_SECONDS = 180          -- alive outside, still in the group, for this long: the run is over
+
+local dungeonID = 0
 
 local activeRun = nil
 local sessionReunited = {}
@@ -168,6 +172,44 @@ local function currentRoster()
     return out
 end
 
+local function wallTime()
+    return (type(time) == "function" and time()) or 0
+end
+
+local function unitFlag(name, ...)
+    local fn = rawget(_G, name)
+    if type(fn) ~= "function" then return false end
+    local ok, on = pcall(fn, ...)
+    if not ok or (issecretvalue and issecretvalue(on)) then return false end
+    return on == true
+end
+
+local function unitGUID(unit)
+    if type(UnitGUID) ~= "function" then return nil end
+    local ok, guid = pcall(UnitGUID, unit)
+    if not ok or type(guid) ~= "string" or (issecretvalue and issecretvalue(guid)) then return nil end
+    return guid
+end
+
+-- The run is saved, so that a reload or a disconnect inside does not count everybody again.
+local function setRun(run)
+    activeRun = run
+    if ns.db then ns.db.companionRun = run end
+end
+
+local restored = false
+local function restoreRun()
+    if restored or not ns.db then return end
+    restored = true
+    local run = ns.db.companionRun
+    if type(run) == "table" and type(run.seen) == "table" and type(run.list) == "table"
+        and run.who == unitGUID("player") and wallTime() - (tonumber(run.lastAt) or 0) < BACK_SECONDS then
+        activeRun = run
+    else
+        ns.db.companionRun = nil
+    end
+end
+
 function CompanionLog.RecordInstanceMembers(instName)
     if not isEnabled() then return 0 end
     local db = store()
@@ -177,9 +219,13 @@ function CompanionLog.RecordInstanceMembers(instName)
 
     local now = (type(time) == "function" and time()) or 0
     local stamp = (type(date) == "function" and date("%m-%d")) or ""
-    if not activeRun or activeRun.instance ~= instName then
-        activeRun = { instance = instName, seen = {}, list = {}, startedAt = now }
+    restoreRun()
+    local run = activeRun
+    if not run or run.instance ~= instName or (run.leftAt and now - run.leftAt >= BACK_SECONDS) then
+        if run and not run.toasted and #run.list > 0 then CompanionLog.ShowRunToast(run) end
+        setRun({ instance = instName, seen = {}, list = {}, startedAt = now, who = unitGUID("player") })
     end
+    activeRun.leftAt, activeRun.lastAt = nil, now
 
     local added = 0
     for _, m in ipairs(currentRoster()) do
@@ -396,6 +442,44 @@ function CompanionLog.ShowRunToast(run)
     return true
 end
 
+-- Outside: dead or on the way back is not the end. It is over once the group is gone or the player stays away.
+local function outside()
+    restoreRun()
+    local run = activeRun
+    if not run then return end
+    local now = wallTime()
+    if not run.leftAt then
+        run.leftAt, run.lastAt = now, now
+        if C_Timer and type(C_Timer.After) == "function" then
+            pcall(C_Timer.After, OVER_SECONDS + 1, function() CompanionLog.EvaluateEnvironment() end)
+        end
+    end
+    local grouped = type(GetNumGroupMembers) == "function" and (tonumber(GetNumGroupMembers()) or 0) > 1
+    if grouped and (unitFlag("UnitIsDeadOrGhost", "player") or now - run.leftAt < OVER_SECONDS) then return end
+    if not run.toasted then
+        if #run.list == 0 or CompanionLog.ShowRunToast(run) or not (InCombatLockdown and InCombatLockdown()) then
+            run.toasted = true
+        end
+    end
+    if not grouped and run.toasted then setRun(nil) end
+end
+
+-- Enemies carry the number of the dungeon copy they stand in: another number is another run of the same dungeon.
+function CompanionLog.CheckCopy()
+    local run = activeRun
+    if not run or run.leftAt or not isEnabled() then return end
+    local guid = unitGUID("target")
+    if not guid or not unitFlag("UnitCanAttack", "player", "target") then return end
+    local map, copy = guid:match("^Creature%-%d+%-%d+%-(%d+)%-(%d+)%-")
+    if not copy or tonumber(map) ~= dungeonID then return end
+    if run.copy and run.copy ~= copy then
+        setRun(nil)
+        CompanionLog.EvaluateEnvironment()
+        run = activeRun
+    end
+    if run then run.copy = copy end
+end
+
 function CompanionLog.EvaluateEnvironment()
     if not isEnabled() then return end
     local inInst, instType = false, "none"
@@ -405,15 +489,10 @@ function CompanionLog.EvaluateEnvironment()
     end
     if inInst and (instType == "party" or instType == "raid") then
         local instName = type(GetInstanceInfo) == "function" and select(1, GetInstanceInfo()) or ""
+        dungeonID = type(GetInstanceInfo) == "function" and tonumber((select(8, GetInstanceInfo()))) or 0
         CompanionLog.RecordInstanceMembers(instName)
     else
-        if activeRun and #activeRun.list > 0 then
-            local finished = activeRun
-            activeRun = nil
-            CompanionLog.ShowRunToast(finished)
-        else
-            activeRun = nil
-        end
+        outside()
     end
 end
 
@@ -432,11 +511,18 @@ api.SetCompanionTag = CompanionLog.SetTag
 
 local evFrame = type(CreateFrame) == "function" and CreateFrame("Frame") or nil
 if evFrame then
-    for _, ev in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "GROUP_ROSTER_UPDATE" }) do
+    for _, ev in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "GROUP_ROSTER_UPDATE",
+        "PLAYER_TARGET_CHANGED", "PLAYER_REGEN_ENABLED", "PLAYER_LOGOUT" }) do
         pcall(evFrame.RegisterEvent, evFrame, ev)
     end
     evFrame:SetScript("OnEvent", function(_, ev)
-        if ev == "GROUP_ROSTER_UPDATE" then
+        if ev == "PLAYER_TARGET_CHANGED" then
+            CompanionLog.CheckCopy()
+        elseif ev == "PLAYER_LOGOUT" then
+            if activeRun and not activeRun.leftAt then activeRun.lastAt = wallTime() end
+        elseif ev == "PLAYER_REGEN_ENABLED" then
+            if activeRun and activeRun.leftAt and not activeRun.toasted then CompanionLog.EvaluateEnvironment() end
+        elseif ev == "GROUP_ROSTER_UPDATE" then
             CompanionLog.CheckReunion()
             CompanionLog.EvaluateEnvironment()
         else

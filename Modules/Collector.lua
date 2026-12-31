@@ -818,6 +818,14 @@ local function alertIfNeeded(post)
     end
 end
 
+-- Whether the post that just came from this sender has had its keyword alert (now, or for the same words a moment ago).
+function ns.KeywordAlerted(sender)
+    sender = ns.SafeString(sender)
+    local post = sender and postBySender[sender]
+    if not post or GetTime() - post.time > 1 then return false end
+    return post.keywordAlertTimes ~= nil and post.keywordAlertTimes[ns.LowerText(post.text)] ~= nil
+end
+
 local SOURCE_BY_EVENT = {
     CHAT_MSG_CHANNEL = "channel",
     CHAT_MSG_SAY = "say",
